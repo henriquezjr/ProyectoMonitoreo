@@ -307,9 +307,9 @@ cat("<script>window.infoSectores = ", info_json, ";",
   };
 
   // Pestaña "Columna de agua (CTD)": visible solo en sectores con CTD.
-  // Aviso en "Series de tiempo" para sectores que aún no tienen datos de sensores.
+  // Aviso en "Sensor fijo" para sectores que aún no tienen datos de sensores.
   function actualizarPestanas(info) {
-    var serie = document.querySelector('a.nav-link[data-value="Series de tiempo"]');
+    var serie = document.querySelector('a.nav-link[data-value="Sensor fijo"]');
     var ctd   = document.querySelector('a.nav-link[data-value="Columna de agua (CTD)"]');
     if (ctd) {
       (ctd.closest("li") || ctd).style.display = info.ctd ? "" : "none";
@@ -456,7 +456,7 @@ cat("<script>window.infoSectores = ", info_json, ";",
 ## Row {.tabset}
 
 ```{r}
-#| title: "Series de tiempo"
+#| title: "Sensor fijo"
 # Eje X con línea y fechas en cada panel; los tres paneles se mueven juntos al hacer zoom
 eje_x <- c(ejes, list(title = "", tickformatstops = fechas_x, hoverformat = "%d-%m-%Y %H:%M",
                       showspikes = TRUE, spikemode = "across", spikesnap = "cursor",
