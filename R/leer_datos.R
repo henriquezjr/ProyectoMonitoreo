@@ -13,7 +13,7 @@ sectores <- read.csv2("datos/sectores.csv", dec = ".") |>
          prof_txt = paste0(sub(".", ",", as.character(profundidad), fixed = TRUE), " metros"))
 
 # --- Mediciones ---------------------------------------------------------------
-datos <- read.csv2("datos/datos_chaparano.csv", dec = ".") |>
+datos <- read.csv2("datos/datos_sensores_mitilicultores.csv", dec = ".") |>
   # Las fechas de medianoche vienen sin hora ("2026-10-27"); truncated = 3 las lee igual
   mutate(fecha = ymd_hms(fecha, truncated = 3, tz = "UTC")) |>
   rename(Sector  = sector,

@@ -42,6 +42,20 @@ datos_largo <- bind_rows(
 ) |>
   mutate(escala = factor(escala, levels = c("Hora", "Día")))
 
+# Sectores con perfiles CTD (muestran la pestaña "Columna de agua (CTD)")
+sectores_ctd <- c("Capera")
+
+# Todos los sectores aparecen en los filtros, aunque aún no tengan datos de sensores:
+# se agrega una fila vacía (NA) por sector y escala
+sin_sensores <- setdiff(sectores$Sector, unique(datos$Sector))
+if (length(sin_sensores) > 0) {
+  relleno <- expand.grid(Sector = sin_sensores, escala = c("Hora", "Día"),
+                         stringsAsFactors = FALSE)
+  relleno$fecha <- min(datos_largo$fecha)
+  datos_largo <- bind_rows(mutate(datos_largo, escala = as.character(escala)), relleno) |>
+    mutate(escala = factor(escala, levels = c("Hora", "Día")))
+}
+
 # Dos grupos independientes: uno para ver un sector y otro para comparar sectores
 sd_sector <- SharedData$new(datos_largo, group = "por_sector")
 sd_var    <- SharedData$new(datos_largo, group = "por_variable")
@@ -59,6 +73,9 @@ fuente     <- list(family = "Segoe UI, system-ui, sans-serif", color = azul, siz
 # Versión liviana de plotly (solo gráficos x-y): 1,3 MB en vez de 3,6 MB.
 # Usa el archivo libs/plotly-cartesian.min.js del proyecto.
 liviano <- function(p) {
+  # Fechas en español (Nov, Dic, Ene...); el formato de cada eje pone el año
+  # en una segunda línea bajo cada fecha
+  p <- config(p, locale = "es")
   p <- plotly_build(p)
   i <- which(vapply(p$dependencies, `[[`, "", "name") == "plotly-main")
   if (length(i) == 1) {
@@ -94,7 +111,7 @@ color_var <- c(oxigeno = "#009E73", temp = "#D55E00", sal = "#0072B2")
 # Gráfico de una variable, una línea por sector
 graficar <- function(var, unidad, titulo) {
   # Un color fijo para cada sector (mismo color en todas las pestañas)
-  sec <- sort(unique(datos$Sector))
+  sec <- sort(sectores$Sector)
   plot_ly(sd_var, x = ~ fecha, y = as.formula(paste("~", var)), color = ~ Sector,
           colors = setNames(paleta_sectores[seq_along(sec)], sec),
           type = "scatter", mode = "lines",
@@ -102,14 +119,24 @@ graficar <- function(var, unidad, titulo) {
           hovertemplate = paste0("%{y:.2f} ", unidad)) |>
     layout(font = fuente, paper_bgcolor = "#fff", plot_bgcolor = "#fff",
            separators = ",.", hovermode = "x unified",
-           xaxis = c(ejes, list(title = "", hoverformat = "%d-%m-%Y %H:%M",
-                                tickformat = "%d-%m")),
+           xaxis = c(ejes, list(title = "", tickformat = "%b %-d\n%Y", hoverformat = "%d-%m-%Y %H:%M")),
            yaxis = c(ejes, eje_y(var), list(title = paste0(titulo, " (", unidad, ")"),
                                 fixedrange = TRUE)),
            legend = list(orientation = "h", x = 0, y = 1.1)) |>
     # Sin resaltado al hacer clic (si no, las líneas quedan atenuadas al tocarlas)
     highlight(on = NULL, off = NULL) |>
+    sin_leyenda_vacia() |>
     liviano()
+}
+
+# Quita de la leyenda los sectores que aún no tienen datos (líneas vacías)
+sin_leyenda_vacia <- function(p) {
+  p <- plotly_build(p)
+  for (i in seq_along(p$x$data)) {
+    y <- p$x$data[[i]]$y
+    if (is.null(y) || all(is.na(unlist(y)))) p$x$data[[i]]$showlegend <- FALSE
+  }
+  p
 }
 
 # Un panel de la página "Por sector"
@@ -132,16 +159,16 @@ crear_mapa <- function(modo) {
     addCircleMarkers(
       lng = ~ lon, lat = ~ lat, layerId = ~ Sector,
       radius = 8, weight = 2, color = azul, opacity = 1,
-      fillColor = ~ ifelse(con_datos, "#0072B2", "#b0bec5"), fillOpacity = 0.9,
+      fillColor = "#0072B2", fillOpacity = 0.9,
       label = ~ paste0(Sector, " · Profundidad ", prof_txt),
       popup = ~ paste0("<b>", Sector, "</b><br>",
                        "Profundidad: ", prof_txt, "<br>",
                        "Instalado: ", format(fecha_instalacion, "%d-%m-%Y"),
                        ifelse(conductividad == "no",
                               "<br><i>Sin sensor de conductividad</i>", ""),
-                       ifelse(con_datos, "", "<br><i>Sin datos aún</i>"))) |>
-    addLegend("bottomright", colors = c("#0072B2", "#b0bec5"),
-              labels = c("Con datos", "Sin datos aún"), opacity = 0.9)
+                       ifelse(con_datos, "", "<br><i>Sin datos de sensores aún</i>"),
+                       ifelse(Sector %in% sectores_ctd,
+                              "<br>Perfiles CTD disponibles", "")))
 
   # Conectar los puntos del mapa con los filtros de la barra lateral
   onRender(mapa, "
@@ -178,8 +205,12 @@ crear_mapa <- function(modo) {
 # Información de cada sector para el recuadro de la barra lateral (se usa en JavaScript)
 info_json <- sectores |>
   transmute(Sector, prof_txt, conductividad, con_datos,
+            ctd = Sector %in% sectores_ctd,
             instalacion = format(fecha_instalacion, "%d-%m-%Y")) |>
   toJSON()
+
+# Perfiles CTD de Capera (pestaña "Columna de agua (CTD)" en "Por sector")
+source("R/ctd_capera.R")
 ```
 
 # Por sector
@@ -213,7 +244,8 @@ crear_mapa("sector")
 
 ```{r}
 #| output: asis
-cat("<script>window.infoSectores = ", info_json, ";</script>")
+cat("<script>window.infoSectores = ", info_json, ";",
+    "window.sectorInicial = '", sort(unique(datos$Sector))[1], "';</script>")
 ```
 
 ```{=html}
@@ -265,7 +297,40 @@ cat("<script>window.infoSectores = ", info_json, ";</script>")
         (info.conductividad === "no"
           ? "<br><i>Sin sensor de conductividad: no hay datos de salinidad.</i>" : "");
     }
+    actualizarPestanas(info || {});
   };
+
+  // Pestaña "Columna de agua (CTD)": visible solo en sectores con CTD.
+  // Aviso en "Series de tiempo" para sectores que aún no tienen datos de sensores.
+  function actualizarPestanas(info) {
+    var serie = document.querySelector('a.nav-link[data-value="Series de tiempo"]');
+    var ctd   = document.querySelector('a.nav-link[data-value="Columna de agua (CTD)"]');
+    if (ctd) {
+      (ctd.closest("li") || ctd).style.display = info.ctd ? "" : "none";
+      if (!info.ctd && ctd.classList.contains("active") && serie && window.bootstrap) {
+        bootstrap.Tab.getOrCreateInstance(serie).show();
+      }
+    }
+    if (serie) {
+      var panel = document.querySelector(serie.getAttribute("href"));
+      if (!panel) return;
+      var aviso = panel.querySelector(".aviso-sin-datos");
+      if (!aviso) {
+        aviso = document.createElement("div");
+        aviso.className = "aviso-sin-datos";
+        aviso.style.cssText = "position:absolute; inset:0; display:flex; align-items:center;" +
+          "justify-content:center; text-align:center; padding:1rem; background:#fff;" +
+          "color:#4d6673; font-size:1.05rem; z-index:5;";
+        panel.style.position = "relative";
+        panel.appendChild(aviso);
+      }
+      var sinDatos = info.Sector && !info.con_datos;
+      aviso.style.display = sinDatos ? "flex" : "none";
+      aviso.innerHTML = sinDatos
+        ? "Sin datos de sensores aún para " + info.Sector + "."
+        : "";
+    }
+  }
 
   window.seleccionarSector = function (id) {
     var sel = document.querySelector("#f_sector2 select");
@@ -305,8 +370,34 @@ cat("<script>window.infoSectores = ", info_json, ";</script>")
       var nav = document.querySelector("nav.navbar");
       if (nav) { nav.classList.remove("navbar-expand-md"); nav.classList.add("navbar-expand"); }
     }
+    // En el teléfono, el contorno de Capera queda angosto: menos marcas en la escala
+    // de color (mínimo, medio y máximo), fechas horizontales y nota más corta
+    if (window.innerWidth < 768) {
+      var intentos = 0;
+      var ajustarContorno = setInterval(function () {
+        intentos++;
+        document.querySelectorAll(".js-plotly-plot").forEach(function (gd) {
+          if (gd._ajustado || !gd.data || !window.Plotly) return;
+          if (!gd.data.some(function (t) { return t.type === "contour"; })) return;
+          gd._ajustado = true;
+          gd.data.forEach(function (t, i) {
+            if (t.type !== "contour") return;
+            var tv = t.colorbar.tickvals;
+            var tres = [tv[0], tv[Math.floor(tv.length / 2)], tv[tv.length - 1]];
+            Plotly.restyle(gd, { "colorbar.tickvals": [tres],
+              "colorbar.ticktext": [tres.map(function (v) { return String(v).replace(".", ","); })] }, [i]);
+          });
+          Plotly.relayout(gd, {
+            "xaxis.nticks": 4, "xaxis2.nticks": 4, "xaxis3.nticks": 4,
+            "xaxis.tickangle": 0, "xaxis2.tickangle": 0, "xaxis3.tickangle": 0,
+            "annotations[0].text": "CTD Capera · ▼ días con lance"
+          });
+        });
+        if (intentos > 20) clearInterval(ajustarContorno);
+      }, 500);
+    }
     configurarMenu("f_escala2", "Hora");
-    configurarMenu("f_sector2", null, window.resaltarSector);
+    configurarMenu("f_sector2", window.sectorInicial, window.resaltarSector);
     configurarMenu("f_escala",  "Hora");
     document.addEventListener("change", function (e) {
       if (e.target.closest && e.target.closest("#f_sector")) window.resaltarVariable();
@@ -315,12 +406,12 @@ cat("<script>window.infoSectores = ", info_json, ";</script>")
 </script>
 ```
 
-## Row
+## Row {.tabset}
 
 ```{r}
-#| title: "Oxígeno, temperatura y salinidad"
+#| title: "Series de tiempo"
 # Eje X con línea y fechas en cada panel; los tres paneles se mueven juntos al hacer zoom
-eje_x <- c(ejes, list(title = "", hoverformat = "%d-%m-%Y %H:%M", tickformat = "%d-%m",
+eje_x <- c(ejes, list(title = "", tickformat = "%b %-d\n%Y", hoverformat = "%d-%m-%Y %H:%M",
                       showspikes = TRUE, spikemode = "across", spikesnap = "cursor",
                       spikethickness = 1, spikedash = "dot", spikecolor = "#4d6673"))
 
@@ -335,6 +426,32 @@ subplot(panel("oxigeno", "mg/L", "Oxígeno"),
          xaxis3 = c(eje_x, list(matches = "x"))) |>
   # Sin resaltado al hacer clic (si no, las líneas quedan atenuadas al tocarlas)
   highlight(on = NULL, off = NULL) |>
+  liviano()
+```
+
+```{r}
+#| title: "Columna de agua (CTD)"
+# Eje X de borde a borde: del primer al último día con lance
+eje_x_ctd <- c(ejes, list(title = "", tickformat = "%b %-d\n%Y", hoverformat = "%d-%m-%Y",
+                          range = as.character(range(todos_dias_ctd)),
+                          autorange = FALSE))
+
+subplot(panel_ctd("temp"),
+        panel_ctd("sal"),
+        panel_ctd("oxigeno"),
+        nrows = 3, shareX = FALSE, titleY = TRUE, margin = c(0, 0, 0.04, 0.07)) |>
+  layout(font = fuente, paper_bgcolor = "#fff", plot_bgcolor = "#fff",
+         separators = ",.", showlegend = FALSE, margin = list(t = 45),
+         annotations = list(list(
+           text = paste0("Perfiles CTD en Capera, promedio diario cada 0,5 m · ",
+                         "▼ días con lance · días intermedios interpolados (huecos de más de 7 días en blanco)"),
+           x = 0, y = 1.05, xref = "paper", yref = "paper", xanchor = "left",
+           yanchor = "bottom", showarrow = FALSE,
+           font = list(size = 12, color = "#4d6673"))),
+         xaxis  = eje_x_ctd,
+         xaxis2 = c(eje_x_ctd, list(matches = "x")),
+         xaxis3 = c(eje_x_ctd, list(matches = "x"))) |>
+  alinear_escalas() |>
   liviano()
 ```
 
