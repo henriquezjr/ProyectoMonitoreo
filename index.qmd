@@ -86,6 +86,12 @@ liviano <- function(p) {
   p
 }
 
+# Formato de fechas del eje X de los sensores según el zoom:
+# más de un día entre marcas -> "Nov 4 / 2026"; menos de un día -> "14:00 / Nov 4"
+fechas_x <- list(
+  list(dtickrange = list(NULL, 86400000),  value = "%H:%M\n%b %-d"),
+  list(dtickrange = list(86400000, NULL),  value = "%b %-d\n%Y"))
+
 # Líneas de los ejes (eje con línea y marcas hacia afuera)
 # mirror = TRUE repite la línea arriba y a la derecha: el gráfico queda cerrado, como box()
 ejes <- list(showline = TRUE, mirror = TRUE, linecolor = azul, linewidth = 1,
@@ -119,7 +125,7 @@ graficar <- function(var, unidad, titulo) {
           hovertemplate = paste0("%{y:.2f} ", unidad)) |>
     layout(font = fuente, paper_bgcolor = "#fff", plot_bgcolor = "#fff",
            separators = ",.", hovermode = "x unified",
-           xaxis = c(ejes, list(title = "", tickformat = "%b %-d\n%Y", hoverformat = "%d-%m-%Y %H:%M")),
+           xaxis = c(ejes, list(title = "", tickformatstops = fechas_x, hoverformat = "%d-%m-%Y %H:%M")),
            yaxis = c(ejes, eje_y(var), list(title = paste0(titulo, " (", unidad, ")"),
                                 fixedrange = TRUE)),
            legend = list(orientation = "h", x = 0, y = 1.1)) |>
@@ -390,12 +396,49 @@ cat("<script>window.infoSectores = ", info_json, ";",
           Plotly.relayout(gd, {
             "xaxis.nticks": 4, "xaxis2.nticks": 4, "xaxis3.nticks": 4,
             "xaxis.tickangle": 0, "xaxis2.tickangle": 0, "xaxis3.tickangle": 0,
-            "annotations[0].text": "CTD Capera · ▼ días con lance"
+            "annotations[0].text": "CTD Capera · △ días con muestreo"
           });
         });
         if (intentos > 20) clearInterval(ajustarContorno);
       }, 500);
     }
+    // Contorno CTD (un dato por día): zoom mínimo de 3 días y marcas del eje X
+    // siempre en días enteros (1, 2, 3... días según el ancho visible)
+    var DIA = 86400000, MIN_DIAS = 3;
+    var limitarZoom = setInterval(function () {
+      document.querySelectorAll(".js-plotly-plot").forEach(function (gd) {
+        if (gd._zoomCTD || !gd.data || !gd.on) return;
+        if (!gd.data.some(function (t) { return t.type === "contour"; })) return;
+        gd._zoomCTD = true;
+        var ajustando = false;
+        function ajustar() {
+          if (ajustando || !gd.layout.xaxis || !gd.layout.xaxis.range) return;
+          // Convertir el rango a milisegundos con las funciones de plotly (sin zonas horarias)
+          var ax = gd._fullLayout.xaxis;
+          var r = ax.range.map(function (v) { return ax.r2l(v); });
+          var span = r[1] - r[0], cambios = {};
+          if (span < MIN_DIAS * DIA) {                 // demasiado cerca: ampliar a 3 días
+            var centro = (r[0] + r[1]) / 2;
+            r = [centro - MIN_DIAS * DIA / 2, centro + MIN_DIAS * DIA / 2];
+            span = MIN_DIAS * DIA;
+            cambios["xaxis.range"] = [ax.l2r(r[0]), ax.l2r(r[1])];
+          }
+          var paso = Math.max(1, Math.ceil(span / DIA / 8)) * DIA;   // ~8 marcas como máximo
+          if (gd.layout.xaxis.dtick !== paso) {
+            cambios["xaxis.dtick"] = paso;
+            cambios["xaxis.tick0"] = "2026-01-01";
+          }
+          if (Object.keys(cambios).length) {
+            ajustando = true;
+            Plotly.relayout(gd, cambios).then(function () { ajustando = false; });
+          }
+        }
+        gd.on("plotly_relayout", ajustar);
+        ajustar();
+      });
+    }, 500);
+    setTimeout(function () { clearInterval(limitarZoom); }, 15000);
+
     configurarMenu("f_escala2", "Hora");
     configurarMenu("f_sector2", window.sectorInicial, window.resaltarSector);
     configurarMenu("f_escala",  "Hora");
@@ -411,7 +454,7 @@ cat("<script>window.infoSectores = ", info_json, ";",
 ```{r}
 #| title: "Series de tiempo"
 # Eje X con línea y fechas en cada panel; los tres paneles se mueven juntos al hacer zoom
-eje_x <- c(ejes, list(title = "", tickformat = "%b %-d\n%Y", hoverformat = "%d-%m-%Y %H:%M",
+eje_x <- c(ejes, list(title = "", tickformatstops = fechas_x, hoverformat = "%d-%m-%Y %H:%M",
                       showspikes = TRUE, spikemode = "across", spikesnap = "cursor",
                       spikethickness = 1, spikedash = "dot", spikecolor = "#4d6673"))
 
@@ -443,8 +486,8 @@ subplot(panel_ctd("temp"),
   layout(font = fuente, paper_bgcolor = "#fff", plot_bgcolor = "#fff",
          separators = ",.", showlegend = FALSE, margin = list(t = 45),
          annotations = list(list(
-           text = paste0("Perfiles CTD, promedio diario cada 0,5 m · ",
-                         "▼ días con muestreo"),
+           text = paste0("Perfiles CTD en Capera, promedio diario cada 0,5 m · ",
+                         "△ días con muestreo"),
            x = 0, y = 1.05, xref = "paper", yref = "paper", xanchor = "left",
            yanchor = "bottom", showarrow = FALSE,
            font = list(size = 12, color = "#4d6673"))),

@@ -80,6 +80,15 @@ panel_ctd <- function(var) {
                                          fixed = TRUE)),
           hovertemplate = paste0("%{x|%d-%m-%Y}<br>%{y} m<br>%{z:.2f} ",
                                  cf$unidad, "<extra></extra>")) |>
+    # Triángulos ▲ dentro del gráfico, apoyados en el borde inferior: días con lance.
+    # Blancos con contorno oscuro para que se vean sobre cualquier color.
+    add_markers(x = dias_ctd, y = rep(max(profs_ctd) - 0.035 * max(profs_ctd), length(dias_ctd)),
+                inherit = FALSE, showlegend = FALSE,
+                cliponaxis = FALSE,          # que el primer y último triángulo no se corten
+                text = paste("Lance:", format(dias_ctd, "%d-%m-%Y")),
+                hovertemplate = "%{text}<extra></extra>",
+                marker = list(symbol = "triangle-up", size = 9, color = "#ffffff",
+                              line = list(color = "#0e3b52", width = 1.2))) |>
     layout(yaxis = c(ejes, list(title = list(text = paste0(cf$titulo, " (", cf$unidad,
                                                            ")<br>Profundidad (m)"),
                                              font = list(size = 12)),
@@ -89,11 +98,9 @@ panel_ctd <- function(var) {
 }
 
 # Después de armar el subplot: ubica cada escala de color al lado de su panel
-# (centrada y con su misma altura) y pone los triángulos ▼ de los días con lance
-# justo sobre el borde superior de cada panel, fuera del área de datos
+# (centrada y con su misma altura)
 alinear_escalas <- function(p) {
   p <- plotly_build(p)
-  triangulos <- list()
   for (i in seq_along(p$x$data)) {
     tr <- p$x$data[[i]]
     if (!identical(tr$type, "contour")) next
@@ -104,13 +111,6 @@ alinear_escalas <- function(p) {
     p$x$data[[i]]$colorbar$len     <- diff(dom)
     p$x$data[[i]]$colorbar$yanchor <- "middle"
     p$x$data[[i]]$colorbar$lenmode <- "fraction"
-    for (d in as.character(dias_ctd)) {
-      triangulos[[length(triangulos) + 1]] <- list(
-        text = "▼", x = d, xref = sub("^y", "x", ya), y = dom[2], yref = "paper",
-        yanchor = "bottom", showarrow = FALSE,
-        font = list(size = 9, color = "#0e3b52"))
-    }
   }
-  p$x$layout$annotations <- c(p$x$layout$annotations, triangulos)
   p
 }
