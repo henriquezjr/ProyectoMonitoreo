@@ -38,6 +38,15 @@ interpolar_ctd <- function(var) {
   zi
 }
 
+# Eje X con medio día de margen antes del primer muestreo y después del último,
+# para que los triángulos de los bordes no queden sobre el eje. En esos márgenes el
+# color repite el primer y el último día (como la franja de 0 a 0,5 m).
+# Se usan textos "AAAA-MM-DD HH:MM" para evitar problemas de zona horaria.
+medianoche <- as.POSIXct(paste(todos_dias_ctd, "00:00"), tz = "UTC")
+x_ctd <- format(c(medianoche[1] - 43200, medianoche, medianoche[length(medianoche)] + 43200),
+                "%Y-%m-%d %H:%M", tz = "UTC")
+rango_x_ctd <- x_ctd[c(1, length(x_ctd))]
+
 # Colores y niveles de cada variable (los mismos del script de análisis)
 config_ctd <- list(
   temp    = list(titulo = "Temperatura", unidad = "°C",   niveles = seq(11, 18, 0.25),
@@ -69,7 +78,9 @@ marcas <- function(niveles) {
 panel_ctd <- function(var) {
   cf <- config_ctd[[var]]
   z  <- t(interpolar_ctd(var))            # plotly: filas = profundidad, columnas = fecha
-  plot_ly(x = todos_dias_ctd, y = profs_ctd, z = z, type = "contour",
+  z  <- cbind(z[, 1], z, z[, ncol(z)])    # medio día extra a cada lado
+  plot_ly(x = x_ctd, y = profs_ctd, z = z, type = "contour",
+          name = paste0(cf$titulo, " (", cf$unidad, ")"),   # se usa como etiqueta del panel
           colorscale = escala_plotly(cf$colores),
           zmin = min(cf$niveles), zmax = max(cf$niveles),
           contours = list(start = min(cf$niveles), end = max(cf$niveles),
@@ -89,8 +100,7 @@ panel_ctd <- function(var) {
                 hovertemplate = "%{text}<extra></extra>",
                 marker = list(symbol = "triangle-up", size = 9, color = "#ffffff",
                               line = list(color = "#0e3b52", width = 1.2))) |>
-    layout(yaxis = c(ejes, list(title = list(text = paste0(cf$titulo, " (", cf$unidad,
-                                                           ")<br>Profundidad (m)"),
+    layout(yaxis = c(ejes, list(title = list(text = "Profundidad (m)",
                                              font = list(size = 12)),
                                 # 0 m en el borde superior y el fondo en el inferior
                                 range = c(max(profs_ctd), 0), autorange = FALSE,
@@ -98,9 +108,11 @@ panel_ctd <- function(var) {
 }
 
 # Después de armar el subplot: ubica cada escala de color al lado de su panel
-# (centrada y con su misma altura)
+# (centrada y con su misma altura) y escribe el nombre de la variable sobre el
+# borde superior izquierdo del panel
 alinear_escalas <- function(p) {
   p <- plotly_build(p)
+  etiquetas <- list()
   for (i in seq_along(p$x$data)) {
     tr <- p$x$data[[i]]
     if (!identical(tr$type, "contour")) next
@@ -111,6 +123,13 @@ alinear_escalas <- function(p) {
     p$x$data[[i]]$colorbar$len     <- diff(dom)
     p$x$data[[i]]$colorbar$yanchor <- "middle"
     p$x$data[[i]]$colorbar$lenmode <- "fraction"
+    dom_x <- p$x$layout[[sub("^y", "xaxis", ya)]]$domain
+    # Nombre de la variable afuera, sobre el borde superior izquierdo del panel
+    etiquetas[[length(etiquetas) + 1]] <- list(
+      text = paste0("<b>", tr$name, "</b>"), x = dom_x[1], y = dom[2] + 0.005,
+      xref = "paper", yref = "paper", xanchor = "left", yanchor = "bottom",
+      showarrow = FALSE, font = list(size = 12, color = "#0e3b52"))
   }
+  p$x$layout$annotations <- c(p$x$layout$annotations, etiquetas)
   p
 }

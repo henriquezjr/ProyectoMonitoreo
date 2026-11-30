@@ -47,8 +47,12 @@ $font-family-sans-serif: "Segoe UI", system-ui, sans-serif;
   }
   html body .bslib-sidebar-layout.bslib-sidebar-layout > .main {
     flex: none !important;
-    height: 620px !important;
-    min-height: 620px !important;
+    height: 820px !important;
+    min-height: 820px !important;
+  }
+  // que la tarjeta de gráficos use todo ese alto (si no, queda en ~500 px)
+  html body .bslib-sidebar-layout > .main .card {
+    min-height: 780px !important;
   }
   html body .bslib-sidebar-layout.bslib-sidebar-layout > .collapse-toggle {
     display: none !important;
