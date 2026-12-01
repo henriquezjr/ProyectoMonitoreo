@@ -266,7 +266,8 @@ crear_mapa("sector")
 ```{r}
 #| output: asis
 cat("<script>window.infoSectores = ", info_json, ";",
-    "window.sectorInicial = '", sort(unique(datos$Sector))[1], "';</script>")
+    "window.sectorInicial = '", sort(unique(datos$Sector))[1], "';</script>",
+    sep = "")                      # sep = "": sin espacios alrededor del nombre
 ```
 
 ```{=html}
