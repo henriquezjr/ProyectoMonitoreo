@@ -256,18 +256,21 @@ crear_mapa <- function(modo) {
     }", data = list(ids = as.list(sectores$Sector), modo = modo))
 }
 
-# Información de cada sector para el recuadro de la barra lateral (se usa en JavaScript)
+# Perfiles CTD de Capera (pestaña "Columna de agua (CTD)" en "Por sector")
+source("R/ctd_capera.R")
+
+# Información de cada sector para el recuadro de la barra lateral (se usa en JavaScript).
+# ctd_primer / ctd_ultimo: fechas del primer y último lance CTD (solo sectores con CTD)
 info_json <- sectores |>
   left_join(ultimos, by = "Sector") |>
   transmute(Sector, prof_txt, con_datos,
             ctd = Sector %in% sectores_ctd,
             instalacion = format(fecha_instalacion, "%d-%m-%Y"),
             ultimo = ifelse(is.na(ultimo), "sin datos aún",
-                            format(ultimo, "%d-%m-%Y %H:%M"))) |>
+                            format(ultimo, "%d-%m-%Y %H:%M")),
+            ctd_primer = ifelse(ctd, format(min(dias_ctd), "%d-%m-%Y"), NA),
+            ctd_ultimo = ifelse(ctd, format(max(dias_ctd), "%d-%m-%Y"), NA)) |>
   toJSON()
-
-# Perfiles CTD de Capera (pestaña "Columna de agua (CTD)" en "Por sector")
-source("R/ctd_capera.R")
 ```
 
 # Por sector
@@ -398,14 +401,8 @@ cat("<script>window.infoSectores = ", info_json, ";",
       ms[k].setStyle(k === id ? estiloElegido : estiloNormal);
     });
     var info = (window.infoSectores || []).find(function (s) { return s.Sector === id; });
-    var div = document.getElementById("info-sector");
-    if (div && info) {
-      div.innerHTML = "<b>" + info.Sector + "</b><br>" +
-        "Profundidad: " + info.prof_txt + "<br>" +
-        "Instalado: " + info.instalacion + "<br>" +
-        "Último registro: " + info.ultimo;
-    }
     actualizarPestanas(info || {});
+    mostrarInfo();
     // Marcar el sector en la lista
     document.querySelectorAll('#lista-sectores input[type=radio]').forEach(function (r) {
       r.checked = (r.value === id);
@@ -430,6 +427,26 @@ cat("<script>window.infoSectores = ", info_json, ";",
     });
     if (window.sectorActual) window.resaltarSector(window.sectorActual);
   }
+
+  // Recuadro de información: cambia según la pestaña abierta
+  // ("Sensor fijo" -> datos del sensor; "Columna de agua (CTD)" -> primer y último lance)
+  function mostrarInfo() {
+    var id = window.sectorActual;
+    var info = (window.infoSectores || []).find(function (s) { return s.Sector === id; });
+    var div = document.getElementById("info-sector");
+    if (!div || !info) return;
+    var pestCtd = document.querySelector('a.nav-link[data-value="Columna de agua (CTD)"]');
+    var enCtd = info.ctd && pestCtd && pestCtd.classList.contains("active");
+    div.innerHTML = enCtd
+      ? "<b>" + info.Sector + " · Perfiles CTD</b><br>" +
+        "Primer lance: " + info.ctd_primer + "<br>" +
+        "Último lance: " + info.ctd_ultimo
+      : "<b>" + info.Sector + "</b><br>" +
+        "Profundidad: " + info.prof_txt + "<br>" +
+        "Instalado: " + info.instalacion + "<br>" +
+        "Último registro: " + info.ultimo;
+  }
+  document.addEventListener("shown.bs.tab", mostrarInfo);
 
   // Pestaña "Columna de agua (CTD)": visible solo en sectores con CTD.
   // Aviso en "Sensor fijo" para sectores que aún no tienen datos de sensores.
