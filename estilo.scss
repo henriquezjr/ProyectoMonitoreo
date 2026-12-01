@@ -28,6 +28,15 @@ $font-family-sans-serif: "Segoe UI", system-ui, sans-serif;
 .sidebar p:has(+ ul) { margin-bottom: 0.25rem; }
 .sidebar p + ul { margin-top: 0; padding-left: 1.2rem; }
 
+// Control "Periodo": dos fechas lado a lado y el botón debajo
+.control-periodo { margin-bottom: 1rem; }
+.control-periodo .fila-periodo { display: flex; align-items: center; gap: 0.3rem; margin-bottom: 0.4rem; }
+.control-periodo input[type=date] {
+  flex: 1; min-width: 0; font-size: 0.85rem; padding: 0.2rem 0.3rem;
+  border: 1px solid #d5e2e8; border-radius: 6px; color: #0e3b52; background: #fff;
+}
+.control-periodo .btn { font-size: 0.8rem; padding: 0.15rem 0.6rem; }
+
 // Texto secundario de la barra lateral
 .sidebar {
   color: #4d6673;

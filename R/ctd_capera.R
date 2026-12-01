@@ -47,13 +47,14 @@ x_ctd <- format(c(medianoche[1] - 43200, medianoche, medianoche[length(medianoch
                 "%Y-%m-%d %H:%M", tz = "UTC")
 rango_x_ctd <- x_ctd[c(1, length(x_ctd))]
 
-# Colores y niveles de cada variable (los mismos del script de análisis)
+# Colores y niveles de cada variable. Rangos elegidos para que la escala de color
+# tenga marcas parejas (10-18, 26-34 y 4-10 se dividen en pasos de 2)
 config_ctd <- list(
-  temp    = list(titulo = "Temperatura", unidad = "°C",   niveles = seq(11, 18, 0.25),
+  temp    = list(titulo = "Temperatura", unidad = "°C",   niveles = seq(10, 18, 0.25),
                  colores = c("darkblue", "blue", "cyan", "yellow", "orange", "red")),
-  sal     = list(titulo = "Salinidad",   unidad = "PSU",  niveles = seq(26, 33, 0.25),
+  sal     = list(titulo = "Salinidad",   unidad = "PSU",  niveles = seq(26, 34, 0.25),
                  colores = c("blue", "greenyellow", "yellow", "orange", "red")),
-  oxigeno = list(titulo = "Oxígeno",     unidad = "mg/L", niveles = seq(5, 10, 0.25),
+  oxigeno = list(titulo = "Oxígeno",     unidad = "mg/L", niveles = seq(4, 10, 0.25),
                  colores = c("blue", "deepskyblue", "lightblue", "springgreen", "green"))
 )
 

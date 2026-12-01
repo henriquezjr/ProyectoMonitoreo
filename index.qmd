@@ -20,16 +20,56 @@ library(jsonlite)
 
 vars <- c("temp", "sal", "oxigeno")
 
+# Periodo completo de los datos de sensores (días enteros). El eje X de los
+# gráficos queda fijo en este periodo, igual en todas las escalas de promedio.
+inicio_datos <- floor_date(min(datos$fecha), "day")
+fin_datos    <- ceiling_date(max(datos$fecha), "day")
+rango_x_sensores <- format(c(inicio_datos, fin_datos), "%Y-%m-%d %H:%M", tz = "UTC")
+
+# Control "Periodo": casillas Desde / Hasta y botón para volver al periodo completo
+control_periodo <- function(sufijo) {
+  minimo <- format(inicio_datos, "%Y-%m-%d")
+  maximo <- format(fin_datos - 1, "%Y-%m-%d")
+  htmltools::HTML(sprintf(
+    '<div class="form-group control-periodo">
+       <label class="control-label">Periodo</label>
+       <div class="fila-periodo">
+         <input type="date" id="desde%1$s" min="%2$s" max="%3$s" value="%2$s"
+                onchange="aplicarPeriodo(\'%1$s\')">
+         <span>a</span>
+         <input type="date" id="hasta%1$s" min="%2$s" max="%3$s" value="%3$s"
+                onchange="aplicarPeriodo(\'%1$s\')">
+       </div>
+       <button type="button" class="btn btn-sm btn-outline-secondary"
+               onclick="periodoCompleto(\'%1$s\')">Todo el periodo</button>
+     </div>', sufijo, minimo, maximo))
+}
+
+# Escalas de promedio disponibles en el selector "Promedio"
+escalas <- c("Hora", "Día", "Semana", "Mes")
+
 # Promedia los datos de 20 min a la escala que se le indique
-promediar <- function(unidad, nombre, formato) {
+# Posición de cada promedio en el eje X:
+#   hora y día -> inicio (14:00, 00:00)
+#   semana     -> jueves 00:00 (centro de la semana lunes-domingo)
+#   mes        -> día 15 a las 00:00
+# Semana y mes se acotan al periodo con datos (si el centro cae antes del primer
+# dato o después del último, se mueven al borde para que se vean).
+promediar <- function(unidad, nombre, formato, desplazar_dias = 0) {
   datos |>
-    mutate(fecha = floor_date(fecha, unidad)) |>
-    group_by(Sector, fecha) |>
-    summarise(across(all_of(vars), \(x) mean(x, na.rm = TRUE)), .groups = "drop") |>
+    mutate(periodo = floor_date(fecha, unidad, week_start = 1)) |>   # semanas desde el lunes
+    group_by(Sector, periodo) |>
+    summarise(across(all_of(vars), \(x) mean(x, na.rm = TRUE)),
+              fecha = mean(fecha), .groups = "drop") |>
     # Rellenar los periodos sin datos con NA (por sector), para que la línea se corte
     group_by(Sector) |>
-    complete(fecha = seq(min(fecha), max(fecha), by = unidad)) |>
+    complete(periodo = seq(min(periodo), max(periodo), by = unidad)) |>
     ungroup() |>
+    mutate(fecha = periodo + desplazar_dias * 86400,
+           fecha = if (desplazar_dias > 0)
+                     pmin(pmax(fecha, inicio_datos), floor_date(max(datos$fecha), "day"))
+                   else fecha) |>
+    select(-periodo) |>
     mutate(across(all_of(vars), \(x) ifelse(is.nan(x), NA, x)),
            escala    = nombre,
            fecha_txt = format(fecha, formato)) |>
@@ -37,10 +77,12 @@ promediar <- function(unidad, nombre, formato) {
 }
 
 datos_largo <- bind_rows(
-  promediar("hour", "Hora", "%d-%m-%Y %H:%M"),
-  promediar("day",  "Día",  "%d-%m-%Y")
+  promediar("hour",  "Hora",   "%d-%m-%Y %H:%M"),
+  promediar("day",   "Día",    "%d-%m-%Y"),
+  promediar("week",  "Semana", "%d-%m-%Y", desplazar_dias = 3),    # jueves
+  promediar("month", "Mes",    "%m-%Y",    desplazar_dias = 14)
 ) |>
-  mutate(escala = factor(escala, levels = c("Hora", "Día")))
+  mutate(escala = factor(escala, levels = escalas))
 
 # Sectores con perfiles CTD (muestran la pestaña "Columna de agua (CTD)")
 sectores_ctd <- c("Capera")
@@ -49,11 +91,11 @@ sectores_ctd <- c("Capera")
 # se agrega una fila vacía (NA) por sector y escala
 sin_sensores <- setdiff(sectores$Sector, unique(datos$Sector))
 if (length(sin_sensores) > 0) {
-  relleno <- expand.grid(Sector = sin_sensores, escala = c("Hora", "Día"),
+  relleno <- expand.grid(Sector = sin_sensores, escala = escalas,
                          stringsAsFactors = FALSE)
   relleno$fecha <- min(datos_largo$fecha)
   datos_largo <- bind_rows(mutate(datos_largo, escala = as.character(escala)), relleno) |>
-    mutate(escala = factor(escala, levels = c("Hora", "Día")))
+    mutate(escala = factor(escala, levels = escalas))
 }
 
 # Dos grupos independientes: uno para ver un sector y otro para comparar sectores
@@ -91,7 +133,8 @@ liviano <- function(p) {
 # (NA = sin límite; NULL no sirve porque no se traduce bien a JavaScript)
 fechas_x <- list(
   list(dtickrange = list(NA, 43200000),       value = "%H:%M\n%b %-d"),  # marcas cada ≤12 h
-  list(dtickrange = list(43200001, NA),       value = "%b %-d\n%Y"))     # marcas cada ≥1 día
+  list(dtickrange = list(43200001, "M1"),     value = "%b %-d\n%Y"),     # cada día o semana
+  list(dtickrange = list("M1", NA),           value = "%b\n%Y"))         # cada mes o más
 
 # Líneas de los ejes (eje con línea y marcas hacia afuera)
 # mirror = TRUE repite la línea arriba y a la derecha: el gráfico queda cerrado, como box()
@@ -126,7 +169,8 @@ graficar <- function(var, unidad, titulo) {
           hovertemplate = paste0("%{y:.2f} ", unidad)) |>
     layout(font = fuente, paper_bgcolor = "#fff", plot_bgcolor = "#fff",
            separators = ",.", hovermode = "x unified",
-           xaxis = c(ejes, list(title = "", tickformatstops = fechas_x, hoverformat = "%d-%m-%Y %H:%M")),
+           xaxis = c(ejes, list(title = "", tickformatstops = fechas_x, hoverformat = "%d-%m-%Y %H:%M",
+                                range = rango_x_sensores, autorange = FALSE)),
            yaxis = c(ejes, eje_y(var), list(title = paste0(titulo, " (", unidad, ")"),
                                 fixedrange = TRUE)),
            showlegend = TRUE,                     # leyenda aunque haya un solo sector
@@ -234,6 +278,7 @@ source("R/ctd_capera.R")
 
 ```{r}
 filter_select("f_escala2", "Promedio", sd_sector, ~ escala, multiple = FALSE)
+control_periodo("2")
 filter_select("f_sector2", "Sector", sd_sector, ~ Sector, multiple = FALSE)
 ```
 
@@ -274,6 +319,48 @@ cat("<script>window.infoSectores = ", info_json, ";",
 <script>
   var estiloNormal  = { radius: 8,  weight: 2, color: "#0e3b52" };
   var estiloElegido = { radius: 12, weight: 4, color: "#f0a202" };
+
+  // Periodo (Desde / Hasta): cambia el eje X de los gráficos de sensores de la
+  // página (sufijo "2" = Por sector, "" = Por variable). No afecta el CTD.
+  window.aplicarPeriodo = function (sufijo) {
+    var d = document.getElementById("desde" + sufijo);
+    var h = document.getElementById("hasta" + sufijo);
+    if (!d || !h || !d.value || !h.value) return;
+    if (d.value > h.value) { var tmp = d.value; d.value = h.value; h.value = tmp; }
+    var pagina = document.getElementById(sufijo === "2" ? "por-sector" : "por-variable");
+    if (!pagina || !window.Plotly) return;
+    pagina.querySelectorAll(".js-plotly-plot").forEach(function (gd) {
+      if (!gd.data || gd.data.some(function (t) { return t.type === "contour"; })) return;
+      Plotly.relayout(gd, { "xaxis.range": [d.value + " 00:00", h.value + " 23:59"] });
+    });
+  };
+  // Formato de la fecha al pasar el mouse, según la escala de promedio elegida
+  var formatoHover = {
+    "Hora":   "%d-%m-%Y %H:%M",
+    "Día":    "%d-%m-%Y",
+    "Semana": "%d-%m-%Y",
+    "Mes":    "%B %Y"
+  };
+  window.cambiarEscala = function (sufijo, escala) {
+    var pagina = document.getElementById(sufijo === "2" ? "por-sector" : "por-variable");
+    var f = formatoHover[escala];
+    if (!pagina || !f || !window.Plotly) return;
+    pagina.querySelectorAll(".js-plotly-plot").forEach(function (gd) {
+      if (!gd.data || !gd.layout || gd.data.some(function (t) { return t.type === "contour"; })) return;
+      var cambios = {};
+      ["xaxis", "xaxis2", "xaxis3"].forEach(function (e) {
+        if (gd.layout[e]) cambios[e + ".hoverformat"] = f;
+      });
+      Plotly.relayout(gd, cambios);
+    });
+  };
+
+  window.periodoCompleto = function (sufijo) {
+    var d = document.getElementById("desde" + sufijo);
+    var h = document.getElementById("hasta" + sufijo);
+    d.value = d.min; h.value = h.max;
+    window.aplicarPeriodo(sufijo);
+  };
 
   // Ajusta los menús de selección: quita "(All)", deja un valor por defecto
   // y, si se indica, ejecuta una función cada vez que cambia la selección
@@ -425,8 +512,8 @@ cat("<script>window.infoSectores = ", info_json, ";",
       var nav = document.querySelector("nav.navbar");
       if (nav) { nav.classList.remove("navbar-expand-md"); nav.classList.add("navbar-expand"); }
     }
-    // En el teléfono, el contorno de Capera queda angosto: menos marcas en la escala
-    // de color (mínimo, medio y máximo), fechas horizontales y nota más corta
+    // En el teléfono, el contorno de Capera queda angosto: fechas horizontales
+    // y nota más corta
     if (window.innerWidth < 768) {
       var intentos = 0;
       var ajustarContorno = setInterval(function () {
@@ -435,13 +522,6 @@ cat("<script>window.infoSectores = ", info_json, ";",
           if (gd._ajustado || !gd.data || !window.Plotly) return;
           if (!gd.data.some(function (t) { return t.type === "contour"; })) return;
           gd._ajustado = true;
-          gd.data.forEach(function (t, i) {
-            if (t.type !== "contour") return;
-            var tv = t.colorbar.tickvals;
-            var tres = [tv[0], tv[Math.floor(tv.length / 2)], tv[tv.length - 1]];
-            Plotly.restyle(gd, { "colorbar.tickvals": [tres],
-              "colorbar.ticktext": [tres.map(function (v) { return String(v).replace(".", ","); })] }, [i]);
-          });
           Plotly.relayout(gd, {
             "xaxis.nticks": 4, "xaxis2.nticks": 4, "xaxis3.nticks": 4,
             "xaxis.tickangle": 0, "xaxis2.tickangle": 0, "xaxis3.tickangle": 0,
@@ -451,6 +531,69 @@ cat("<script>window.infoSectores = ", info_json, ";",
         if (intentos > 20) clearInterval(ajustarContorno);
       }, 500);
     }
+    // Escalas de color del contorno CTD: la cantidad de marcas depende del alto real
+    // de cada escala (≈ 1 marca cada 18 px), en cualquier pantalla. Siempre se
+    // muestran el mínimo y el máximo. Se recalcula al cambiar el tamaño.
+    function ajustarEscalas(gd) {
+      var fl = gd._fullLayout;
+      if (!fl || !gd.data) return;
+      gd._marcasOrig = gd._marcasOrig || {};
+      var altoGrafico = fl.height - fl.margin.t - fl.margin.b;
+      gd.data.forEach(function (t, i) {
+        if (t.type !== "contour" || !t.colorbar || !t.colorbar.tickvals) return;
+        var orig = gd._marcasOrig[i] || (gd._marcasOrig[i] = t.colorbar.tickvals.slice());
+        var px   = altoGrafico * (t.colorbar.len || 0.3);
+        var maxN = Math.max(2, Math.floor(px / 18));      // marcas que caben
+        var nInt = orig.length - 1;                       // intervalos entre marcas originales
+        var sel;
+        if (orig.length <= maxN) {
+          sel = orig.slice();                             // caben todas
+        } else if (maxN <= 3) {
+          // Escala muy baja: solo el mínimo y el máximo
+          sel = [orig[0], orig[nInt]];
+        } else {
+          // 1) Paso parejo que divida exacto el rango (si deja al menos 3 marcas)
+          var k = 1;
+          while (k <= nInt && !(nInt % k === 0 && nInt / k + 1 <= maxN)) k++;
+          if (k <= nInt && nInt / k + 1 >= 3) {
+            sel = orig.filter(function (v, j) { return j % k === 0; });
+          } else {
+            // 2) Paso parejo desde el mínimo + el máximo al final
+            //    (se quita la marca anterior al máximo si queda muy pegada)
+            k = Math.ceil(nInt / (maxN - 1));
+            sel = orig.filter(function (v, j) { return j % k === 0; });
+            if (sel[sel.length - 1] !== orig[nInt]) {
+              if (nInt - (sel.length - 1) * k < 0.6 * k) sel.pop();
+              sel.push(orig[nInt]);
+            }
+          }
+        }
+        var actual = t.colorbar.tickvals;
+        if (actual.length === sel.length && actual.every(function (v, k) { return v === sel[k]; })) return;
+        Plotly.restyle(gd, {
+          "colorbar.tickvals": [sel],
+          "colorbar.ticktext": [sel.map(function (v) { return String(v).replace(".", ","); })]
+        }, [i]);
+      });
+    }
+    var buscarEscalas = setInterval(function () {
+      document.querySelectorAll(".js-plotly-plot").forEach(function (gd) {
+        if (gd._escalasCTD || !gd.data || !gd.on || !gd._fullLayout) return;
+        if (!gd.data.some(function (t) { return t.type === "contour"; })) return;
+        gd._escalasCTD = true;
+        // Altura mínima del gráfico CTD: en pantallas bajas se desplaza dentro del
+        // recuadro en vez de aplastarse
+        var contenedor = gd.closest(".html-widget") || gd.parentElement;
+        var cuerpo = gd.closest(".card-body");
+        if (contenedor) contenedor.style.minHeight = "620px";
+        if (cuerpo) cuerpo.style.overflowY = "auto";
+        if (window.Plotly && Plotly.Plots) Plotly.Plots.resize(gd);
+        ajustarEscalas(gd);
+        gd.on("plotly_afterplot", function () { ajustarEscalas(gd); });
+      });
+    }, 500);
+    setTimeout(function () { clearInterval(buscarEscalas); }, 15000);
+
     // Contorno CTD (un dato por día): zoom mínimo de 3 días y marcas del eje X
     // siempre en días enteros (1, 2, 3... días según el ancho visible)
     var DIA = 86400000, MIN_DIAS = 3;
@@ -492,9 +635,9 @@ cat("<script>window.infoSectores = ", info_json, ";",
     }, 500);
     setTimeout(function () { clearInterval(limitarZoom); }, 15000);
 
-    configurarMenu("f_escala2", "Hora");
+    configurarMenu("f_escala2", "Hora", function (v) { window.cambiarEscala("2", v); });
     configurarMenu("f_sector2", window.sectorInicial, window.resaltarSector);
-    configurarMenu("f_escala",  "Hora");
+    configurarMenu("f_escala",  "Hora", function (v) { window.cambiarEscala("", v); });
     document.addEventListener("change", function (e) {
       if (e.target.closest && e.target.closest("#f_sector")) window.resaltarVariable();
     });
@@ -508,6 +651,7 @@ cat("<script>window.infoSectores = ", info_json, ";",
 #| title: "Sensor fijo"
 # Eje X con línea y fechas en cada panel; los tres paneles se mueven juntos al hacer zoom
 eje_x <- c(ejes, list(title = "", tickformatstops = fechas_x, hoverformat = "%d-%m-%Y %H:%M",
+                      range = rango_x_sensores, autorange = FALSE,
                       showspikes = TRUE, spikemode = "across", spikesnap = "cursor",
                       spikethickness = 1, spikedash = "dot", spikecolor = "#4d6673"))
 
@@ -559,6 +703,7 @@ subplot(panel_ctd("temp"),
 
 ```{r}
 filter_select("f_escala", "Promedio", sd_var, ~ escala, multiple = FALSE)
+control_periodo("")
 filter_checkbox("f_sector", "Sector", sd_var, ~ Sector)
 ```
 
