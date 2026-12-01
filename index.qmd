@@ -646,7 +646,7 @@ cat("<script>window.infoSectores = ", info_json, ";",
           var paso, formato;
           if (dias) {
             paso = dias * DIA;
-            formato = "%b %-d\n%Y";                                // "Nov 3 / 2026"
+            formato = "%b %-d<br>%Y";                              // "Nov 3 / 2026"
           } else {
             var meses = redondear(span / (30.44 * DIA) / maxMarcas, [1, 2, 3, 6]) || 12;
             paso = "M" + meses;
@@ -708,7 +708,7 @@ subplot(panel("oxigeno", "mg/L", "Oxígeno"),
 ```{r}
 #| title: "Columna de agua (CTD)"
 # Eje X de borde a borde: del primer al último día con lance
-eje_x_ctd <- c(ejes, list(title = "", tickformat = "%b %-d\n%Y", hoverformat = "%d-%m-%Y",
+eje_x_ctd <- c(ejes, list(title = "", tickformat = "%b %-d<br>%Y", hoverformat = "%d-%m-%Y",
                           range = rango_x_ctd,
                           autorange = FALSE))
 
