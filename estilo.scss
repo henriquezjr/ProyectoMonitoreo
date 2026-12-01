@@ -24,6 +24,10 @@ $font-family-sans-serif: "Segoe UI", system-ui, sans-serif;
   box-shadow: 0 6px 18px rgba(14, 59, 82, 0.07);
 }
 
+// Barra lateral: lista de "Último registro" pegada a su título
+.sidebar p:has(+ ul) { margin-bottom: 0.25rem; }
+.sidebar p + ul { margin-top: 0; padding-left: 1.2rem; }
+
 // Texto secundario de la barra lateral
 .sidebar {
   color: #4d6673;

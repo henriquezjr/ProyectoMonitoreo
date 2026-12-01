@@ -87,10 +87,11 @@ liviano <- function(p) {
 }
 
 # Formato de fechas del eje X de los sensores según el zoom:
-# más de un día entre marcas -> "Nov 4 / 2026"; menos de un día -> "14:00 / Nov 4"
+# un día o más entre marcas -> "Nov 4 / 2026"; 12 horas o menos -> "14:00 / Nov 4"
+# (NA = sin límite; NULL no sirve porque no se traduce bien a JavaScript)
 fechas_x <- list(
-  list(dtickrange = list(NULL, 86400000),  value = "%H:%M\n%b %-d"),
-  list(dtickrange = list(86400000, NULL),  value = "%b %-d\n%Y"))
+  list(dtickrange = list(NA, 43200000),       value = "%H:%M\n%b %-d"),  # marcas cada ≤12 h
+  list(dtickrange = list(43200001, NA),       value = "%b %-d\n%Y"))     # marcas cada ≥1 día
 
 # Líneas de los ejes (eje con línea y marcas hacia afuera)
 # mirror = TRUE repite la línea arriba y a la derecha: el gráfico queda cerrado, como box()
@@ -128,7 +129,12 @@ graficar <- function(var, unidad, titulo) {
            xaxis = c(ejes, list(title = "", tickformatstops = fechas_x, hoverformat = "%d-%m-%Y %H:%M")),
            yaxis = c(ejes, eje_y(var), list(title = paste0(titulo, " (", unidad, ")"),
                                 fixedrange = TRUE)),
-           legend = list(orientation = "h", x = 0, y = 1.1)) |>
+           showlegend = TRUE,                     # leyenda aunque haya un solo sector
+           # Leyenda arriba, con título, solo informativa (sin clic): para filtrar
+           # se usan las casillas y el mapa
+           legend = list(orientation = "h", x = 0, y = 1.1,
+                         title = list(text = "Sector:"),
+                         itemclick = FALSE, itemdoubleclick = FALSE)) |>
     # Sin resaltado al hacer clic (si no, las líneas quedan atenuadas al tocarlas)
     highlight(on = NULL, off = NULL) |>
     sin_leyenda_vacia() |>
@@ -170,8 +176,6 @@ crear_mapa <- function(modo) {
       popup = ~ paste0("<b>", Sector, "</b><br>",
                        "Profundidad: ", prof_txt, "<br>",
                        "Instalado: ", format(fecha_instalacion, "%d-%m-%Y"),
-                       ifelse(conductividad == "no",
-                              "<br><i>Sin sensor de conductividad</i>", ""),
                        ifelse(con_datos, "", "<br><i>Sin datos de sensores aún</i>"),
                        ifelse(Sector %in% sectores_ctd,
                               "<br>Perfiles CTD disponibles", "")))
@@ -210,9 +214,12 @@ crear_mapa <- function(modo) {
 
 # Información de cada sector para el recuadro de la barra lateral (se usa en JavaScript)
 info_json <- sectores |>
-  transmute(Sector, prof_txt, conductividad, con_datos,
+  left_join(ultimos, by = "Sector") |>
+  transmute(Sector, prof_txt, con_datos,
             ctd = Sector %in% sectores_ctd,
-            instalacion = format(fecha_instalacion, "%d-%m-%Y")) |>
+            instalacion = format(fecha_instalacion, "%d-%m-%Y"),
+            ultimo = ifelse(is.na(ultimo), "sin datos aún",
+                            format(ultimo, "%d-%m-%Y %H:%M"))) |>
   toJSON()
 
 # Perfiles CTD de Capera (pestaña "Columna de agua (CTD)" en "Por sector")
@@ -230,18 +237,26 @@ filter_select("f_escala2", "Promedio", sd_sector, ~ escala, multiple = FALSE)
 filter_select("f_sector2", "Sector", sd_sector, ~ Sector, multiple = FALSE)
 ```
 
+```{=html}
+<!-- Lista de sectores (un sector a la vez). El menú desplegable "f_sector2" queda
+     oculto y es el que filtra los gráficos; la lista y el mapa lo controlan. -->
+<style>
+  #f_sector2 { display: none; }
+  /* mismo espaciado que las casillas de "Por variable" */
+  #lista-sectores { margin-bottom: 1rem; }
+  #lista-sectores .radio { margin: 0.35rem 0; }
+  #lista-sectores input { margin-right: 0.35rem; }
+</style>
+<div class="form-group">
+  <label class="control-label">Sector</label>
+  <div id="lista-sectores"></div>
+</div>
+```
+
 También puede elegir el sector haciendo clic en el mapa.
 
 ```{=html}
-<div id="info-sector" style="margin-top: 0.5rem;"></div>
-```
-
-**Último registro**
-
-```{r}
-#| output: asis
-cat(paste0("- ", ultimos$Sector, ": ", format(ultimos$ultimo, "%d-%m-%Y %H:%M"),
-           collapse = "\n"))
+<div id="info-sector" style="margin-top: 0.5rem; margin-bottom: 1.5rem;"></div>
 ```
 
 ```{r}
@@ -299,12 +314,34 @@ cat("<script>window.infoSectores = ", info_json, ";",
     if (div && info) {
       div.innerHTML = "<b>" + info.Sector + "</b><br>" +
         "Profundidad: " + info.prof_txt + "<br>" +
-        "Instalado: " + info.instalacion +
-        (info.conductividad === "no"
-          ? "<br><i>Sin sensor de conductividad: no hay datos de salinidad.</i>" : "");
+        "Instalado: " + info.instalacion + "<br>" +
+        "Último registro: " + info.ultimo;
     }
     actualizarPestanas(info || {});
+    // Marcar el sector en la lista
+    document.querySelectorAll('#lista-sectores input[type=radio]').forEach(function (r) {
+      r.checked = (r.value === id);
+    });
   };
+
+  // Lista de sectores con botones de opción (mismo estilo que las casillas de
+  // "Por variable"), en orden alfabético
+  function crearListaSectores() {
+    var cont = document.getElementById("lista-sectores");
+    if (!cont || cont.childElementCount) return;
+    var nombres = (window.infoSectores || []).map(function (s) { return s.Sector; }).sort();
+    nombres.forEach(function (n) {
+      var div = document.createElement("div");
+      div.className = "radio";
+      div.innerHTML = '<label><input type="radio" name="lista-sector" value="' + n + '"> ' +
+                      "<span>" + n + "</span></label>";
+      div.querySelector("input").addEventListener("change", function () {
+        window.seleccionarSector(n);
+      });
+      cont.appendChild(div);
+    });
+    if (window.sectorActual) window.resaltarSector(window.sectorActual);
+  }
 
   // Pestaña "Columna de agua (CTD)": visible solo en sectores con CTD.
   // Aviso en "Sensor fijo" para sectores que aún no tienen datos de sensores.
@@ -349,11 +386,20 @@ cat("<script>window.infoSectores = ", info_json, ";",
       document.querySelectorAll("#f_sector input[type=checkbox]"));
   }
 
-  // Marca en el mapa los sectores con la casilla activada
+  // Marca en el mapa los sectores con la casilla activada y actualiza la
+  // lista "Último registro" (sectores marcados, o todos si no hay ninguno)
   window.resaltarVariable = function () {
     var ms = (window.marcadores || {}).variable || {};
     var marcados = casillas().filter(function (c) { return c.checked; })
                              .map(function (c) { return c.value; });
+    var lista = document.getElementById("ultimos-variable");
+    if (lista) {
+      var sect = (window.infoSectores || []).slice().sort(function (a, b) {
+        return a.Sector.localeCompare(b.Sector); });
+      if (marcados.length) sect = sect.filter(function (s) { return marcados.indexOf(s.Sector) >= 0; });
+      lista.innerHTML = sect.map(function (s) {
+        return "<li>" + s.Sector + ": " + s.ultimo + "</li>"; }).join("");
+    }
     Object.keys(ms).forEach(function (k) {
       ms[k].setStyle(marcados.indexOf(k) >= 0 ? estiloElegido : estiloNormal);
     });
@@ -366,6 +412,8 @@ cat("<script>window.infoSectores = ", info_json, ";",
   };
 
   document.addEventListener("DOMContentLoaded", function () {
+    crearListaSectores();
+    window.resaltarVariable();
     // En el teléfono: dejar la barra lateral siempre abierta (arriba de los gráficos)
     // y mostrar las páginas en la barra superior en vez del menú ☰
     if (window.innerWidth < 768) {
@@ -517,10 +565,9 @@ También puede marcar o desmarcar sectores haciendo clic en el mapa.
 
 **Último registro**
 
-```{r}
-#| output: asis
-cat(paste0("- ", ultimos$Sector, ": ", format(ultimos$ultimo, "%d-%m-%Y %H:%M"),
-           collapse = "\n"))
+```{=html}
+<!-- Se llena con JavaScript: sectores marcados (o todos si no hay ninguno marcado) -->
+<ul id="ultimos-variable" style="margin-top: 0; padding-left: 1.2rem;"></ul>
 ```
 
 ```{r}
