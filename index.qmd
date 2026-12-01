@@ -46,18 +46,15 @@ control_periodo <- function(sufijo) {
 }
 
 # Escalas de promedio disponibles en el selector "Promedio"
-escalas <- c("Hora", "Día", "Semana", "Mes")
+escalas <- c("Hora", "Día", "Mes")
 
 # Promedia los datos de 20 min a la escala que se le indique
 # Posición de cada promedio en el eje X:
 #   hora y día -> inicio (14:00, 00:00)
-#   semana     -> jueves 00:00 (centro de la semana lunes-domingo)
-#   mes        -> día 15 a las 00:00
-# Semana y mes se acotan al periodo con datos (si el centro cae antes del primer
-# dato o después del último, se mueven al borde para que se vean).
-promediar <- function(unidad, nombre, formato, desplazar_dias = 0) {
+#   mes        -> día 1 a las 00:00 (así queda claro a qué mes corresponde)
+promediar <- function(unidad, nombre, formato) {
   datos |>
-    mutate(periodo = floor_date(fecha, unidad, week_start = 1)) |>   # semanas desde el lunes
+    mutate(periodo = floor_date(fecha, unidad)) |>
     group_by(Sector, periodo) |>
     summarise(across(all_of(vars), \(x) mean(x, na.rm = TRUE)),
               fecha = mean(fecha), .groups = "drop") |>
@@ -65,13 +62,11 @@ promediar <- function(unidad, nombre, formato, desplazar_dias = 0) {
     group_by(Sector) |>
     complete(periodo = seq(min(periodo), max(periodo), by = unidad)) |>
     ungroup() |>
-    mutate(fecha = periodo + desplazar_dias * 86400,
-           fecha = if (desplazar_dias > 0)
-                     pmin(pmax(fecha, inicio_datos), floor_date(max(datos$fecha), "day"))
-                   else fecha) |>
+    mutate(fecha = periodo) |>                            # punto al inicio del periodo
     select(-periodo) |>
     mutate(across(all_of(vars), \(x) ifelse(is.nan(x), NA, x)),
            escala    = nombre,
+           tam_punto = if (unidad == "month") 6 else 0,     # puntos solo en el promedio mensual
            fecha_txt = format(fecha, formato)) |>
     arrange(Sector, fecha)
 }
@@ -79,8 +74,7 @@ promediar <- function(unidad, nombre, formato, desplazar_dias = 0) {
 datos_largo <- bind_rows(
   promediar("hour",  "Hora",   "%d-%m-%Y %H:%M"),
   promediar("day",   "Día",    "%d-%m-%Y"),
-  promediar("week",  "Semana", "%d-%m-%Y", desplazar_dias = 3),    # jueves
-  promediar("month", "Mes",    "%m-%Y",    desplazar_dias = 14)
+  promediar("month", "Mes",    "%m-%Y")
 ) |>
   mutate(escala = factor(escala, levels = escalas))
 
@@ -164,8 +158,9 @@ graficar <- function(var, unidad, titulo) {
   sec <- sort(sectores$Sector)
   plot_ly(sd_var, x = ~ fecha, y = as.formula(paste("~", var)), color = ~ Sector,
           colors = setNames(paleta_sectores[seq_along(sec)], sec),
-          type = "scatter", mode = "lines",
-          line = list(width = 2),
+          type = "scatter", mode = "lines+markers",
+          line = list(width = 2), marker = list(size = ~ tam_punto),
+          cliponaxis = FALSE,                                   # punto del borde entero
           hovertemplate = paste0("%{y:.2f} ", unidad)) |>
     layout(font = fuente, paper_bgcolor = "#fff", plot_bgcolor = "#fff",
            separators = ",.", hovermode = "x unified",
@@ -198,8 +193,10 @@ sin_leyenda_vacia <- function(p) {
 # Un panel de la página "Por sector"
 panel <- function(var, unidad, titulo) {
   plot_ly(sd_sector, x = ~ fecha, y = as.formula(paste("~", var)),
-          type = "scatter", mode = "lines",
+          type = "scatter", mode = "lines+markers",
           line = list(width = 2, color = color_var[[var]]),
+          marker = list(size = ~ tam_punto, color = color_var[[var]]),
+          cliponaxis = FALSE,
           name = titulo,
           hovertemplate = paste0("%{y:.2f} ", unidad, "<extra>", titulo, "</extra>")) |>
     layout(yaxis = c(ejes, eje_y(var), list(title = list(text = paste0(titulo, " (", unidad, ")"),
@@ -332,22 +329,29 @@ cat("<script>window.infoSectores = ", info_json, ";",
     if (d.value > h.value) { var tmp = d.value; d.value = h.value; h.value = tmp; }
     var pagina = document.getElementById(sufijo === "2" ? "por-sector" : "por-variable");
     if (!pagina || !window.Plotly) return;
+    // Con promedio mensual el punto de cada mes está en el día 1: el eje parte
+    // el día 1 del mes de inicio para que el primer mes se vea
+    var desde = window.escalaActual[sufijo] === "Mes" ? d.value.slice(0, 7) + "-01" : d.value;
     pagina.querySelectorAll(".js-plotly-plot").forEach(function (gd) {
       if (!gd.data || gd.data.some(function (t) { return t.type === "contour"; })) return;
-      Plotly.relayout(gd, { "xaxis.range": [d.value + " 00:00", h.value + " 23:59"] });
+      Plotly.relayout(gd, { "xaxis.range": [desde + " 00:00", h.value + " 23:59"] });
     });
   };
+  window.escalaActual = { "": "Hora", "2": "Hora" };
   // Formato de la fecha al pasar el mouse, según la escala de promedio elegida
   var formatoHover = {
     "Hora":   "%d-%m-%Y %H:%M",
     "Día":    "%d-%m-%Y",
-    "Semana": "%d-%m-%Y",
     "Mes":    "%B %Y"
   };
   window.cambiarEscala = function (sufijo, escala) {
     var pagina = document.getElementById(sufijo === "2" ? "por-sector" : "por-variable");
     var f = formatoHover[escala];
     if (!pagina || !f || !window.Plotly) return;
+    var antes = window.escalaActual[sufijo];
+    window.escalaActual[sufijo] = escala;
+    // Al entrar o salir de "Mes", reajustar el inicio del eje (día 1 del mes o fecha "Desde")
+    if ((antes === "Mes") !== (escala === "Mes")) window.aplicarPeriodo(sufijo);
     pagina.querySelectorAll(".js-plotly-plot").forEach(function (gd) {
       if (!gd.data || !gd.layout || gd.data.some(function (t) { return t.type === "contour"; })) return;
       var cambios = {};
@@ -612,7 +616,7 @@ cat("<script>window.infoSectores = ", info_json, ";",
     setTimeout(function () { clearInterval(buscarEscalas); }, 15000);
 
     // Contorno CTD (un dato por día): zoom mínimo de 3 días y marcas del eje X
-    // siempre en días enteros (1, 2, 3... días según el ancho visible)
+    // en días enteros (1 a 14 días) o, en periodos largos, en meses (1, 2, 3, 6 o 12)
     var DIA = 86400000, MIN_DIAS = 3;
     var limitarZoom = setInterval(function () {
       document.querySelectorAll(".js-plotly-plot").forEach(function (gd) {
@@ -633,12 +637,27 @@ cat("<script>window.infoSectores = ", info_json, ";",
             cambios["xaxis.range"] = [ax.l2r(r[0]), ax.l2r(r[1])];
           }
           var maxMarcas = window.innerWidth < 768 ? 3 : 8;        // menos marcas en el teléfono
-          var paso = Math.max(1, Math.ceil(span / DIA / maxMarcas)) * DIA;
+          // Paso "redondo" en días (1, 2, 3, 5, 7, 10 o 14); si no alcanza, pasa a meses
+          function redondear(x, opciones) {
+            for (var i = 0; i < opciones.length; i++) if (x <= opciones[i]) return opciones[i];
+            return null;
+          }
+          var dias = redondear(span / DIA / maxMarcas, [1, 2, 3, 5, 7, 10, 14]);
+          var paso, formato;
+          if (dias) {
+            paso = dias * DIA;
+            formato = "%b %-d\n%Y";                                // "Nov 3 / 2026"
+          } else {
+            var meses = redondear(span / (30.44 * DIA) / maxMarcas, [1, 2, 3, 6]) || 12;
+            paso = "M" + meses;
+            formato = "%b<br>%Y";                                   // "Dic / 2026" (<br>: año en todas las marcas)
+          }
           if (gd.layout.xaxis.dtick !== paso) {
-            // los tres paneles con las mismas marcas
+            // los tres paneles con las mismas marcas; los meses parten el día 1
             ["xaxis", "xaxis2", "xaxis3"].forEach(function (e) {
               cambios[e + ".dtick"] = paso;
               cambios[e + ".tick0"] = "2026-01-01";
+              cambios[e + ".tickformat"] = formato;
             });
           }
           if (Object.keys(cambios).length) {
