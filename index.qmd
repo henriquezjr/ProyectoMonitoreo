@@ -36,7 +36,6 @@ control_periodo <- function(sufijo) {
        <div class="fila-periodo">
          <input type="date" id="desde%1$s" min="%2$s" max="%3$s" value="%2$s"
                 onchange="aplicarPeriodo(\'%1$s\')">
-         <span>a</span>
          <input type="date" id="hasta%1$s" min="%2$s" max="%3$s" value="%3$s"
                 onchange="aplicarPeriodo(\'%1$s\')">
        </div>
@@ -206,9 +205,15 @@ panel <- function(var, unidad, titulo) {
 
 # Mapa de sectores. modo = "sector" (elige un sector) o "variable" (marca/desmarca sectores)
 crear_mapa <- function(modo) {
-  mapa <- leaflet(sectores, height = 280, width = "100%") |>
+  # zoomSnap = 0.25: zoom en pasos de un cuarto, para que el encuadre calce mejor
+  mapa <- leaflet(sectores, height = 240, width = "100%",
+                  options = leafletOptions(zoomSnap = 0.25)) |>
     # Mapa base de Esri (no requiere clave); alternativa: addTiles() para OpenStreetMap
     addProviderTiles(providers$Esri.OceanBasemap) |>
+    # Encuadre con margen alrededor de los sectores (más amplio arriba a la izquierda,
+    # donde están los botones de zoom), para que ninguno quede en el borde ni tapado
+    fitBounds(min(sectores$lon), min(sectores$lat), max(sectores$lon), max(sectores$lat),
+              options = list(paddingTopLeft = c(45, 30), paddingBottomRight = c(20, 20))) |>
     addCircleMarkers(
       lng = ~ lon, lat = ~ lat, layerId = ~ Sector,
       radius = 8, weight = 2, color = azul, opacity = 1,
@@ -291,6 +296,11 @@ filter_select("f_sector2", "Sector", sd_sector, ~ Sector, multiple = FALSE)
   #lista-sectores { margin-bottom: 1rem; }
   #lista-sectores .radio { margin: 0.35rem 0; }
   #lista-sectores input { margin-right: 0.35rem; }
+  /* Periodo: fechas una debajo de la otra (lado a lado no caben y se corta el año) */
+  .control-periodo .fila-periodo { flex-direction: column; align-items: stretch; gap: 0.2rem; }
+  .control-periodo input[type=date] { flex: none; width: 100%; font-size: 0.9rem; padding: 0.25rem 0.4rem; }
+  /* Créditos del mapa más chicos (en la barra angosta ocupaban 4 líneas) */
+  .sidebar .leaflet-control-attribution { font-size: 9px; line-height: 1.25; }
 </style>
 <div class="form-group">
   <label class="control-label">Sector</label>
@@ -298,10 +308,8 @@ filter_select("f_sector2", "Sector", sd_sector, ~ Sector, multiple = FALSE)
 </div>
 ```
 
-También puede elegir el sector haciendo clic en el mapa.
-
 ```{=html}
-<div id="info-sector" style="margin-top: 0.5rem; margin-bottom: 1.5rem;"></div>
+<div id="info-sector" style="margin-top: 0.5rem; margin-bottom: 0.75rem;"></div>
 ```
 
 ```{r}
@@ -329,6 +337,19 @@ cat("<script>window.infoSectores = ", info_json, ";",
     if (d.value > h.value) { var tmp = d.value; d.value = h.value; h.value = tmp; }
     var pagina = document.getElementById(sufijo === "2" ? "por-sector" : "por-variable");
     if (!pagina || !window.Plotly) return;
+    // Pestaña CTD abierta: el periodo filtra el contorno (con el medio día de margen
+    // que tiene su eje a cada lado) y no los gráficos de sensores
+    if (sufijo === "2" && window.modoCTD) {
+      var medioDia = 43200000;
+      var aTexto = function (ms) { return new Date(ms).toISOString().slice(0, 16).replace("T", " "); };
+      var rango = [aTexto(Date.parse(d.value + "T00:00Z") - medioDia),
+                   aTexto(Date.parse(h.value + "T00:00Z") + medioDia)];
+      pagina.querySelectorAll(".js-plotly-plot").forEach(function (gd) {
+        if (!gd.data || !gd.data.some(function (t) { return t.type === "contour"; })) return;
+        Plotly.relayout(gd, { "xaxis.range": rango });
+      });
+      return;
+    }
     // Con promedio mensual el punto de cada mes está en el día 1: el eje parte
     // el día 1 del mes de inicio para que el primer mes se vea
     var desde = window.escalaActual[sufijo] === "Mes" ? d.value.slice(0, 7) + "-01" : d.value;
@@ -398,8 +419,36 @@ cat("<script>window.infoSectores = ", info_json, ";",
   }
 
   // --- Página "Por sector": un sector a la vez -----------------------------
+  // Registra los puntos de cada mapa buscándolos directamente en la página. El
+  // registro que hace el propio mapa al cargar puede quedar vacío en algunos
+  // navegadores (sin borde naranjo ni clic); esto lo completa.
+  function registrarMarcadores() {
+    if (!window.HTMLWidgets) return;
+    [["sector", "por-sector"], ["variable", "por-variable"]].forEach(function (par) {
+      var modo = par[0], pagina = document.getElementById(par[1]);
+      var div = pagina && pagina.querySelector(".leaflet.html-widget");
+      var widget = div && HTMLWidgets.find("#" + div.id);
+      var map = widget && widget.getMap && widget.getMap();
+      if (!map || !map.layerManager) return;
+      window.marcadores = window.marcadores || {};
+      var ms = window.marcadores[modo] = window.marcadores[modo] || {};
+      (window.infoSectores || []).forEach(function (s) {
+        var m = map.layerManager.getLayer("marker", s.Sector);
+        if (!m) return;
+        ms[s.Sector] = m;
+        if (m._registrado) return;
+        m._registrado = true;
+        m.on("click", function () {
+          if (modo === "sector") window.seleccionarSector(s.Sector);
+          else window.alternarSector(s.Sector);
+        });
+      });
+    });
+  }
+
   window.resaltarSector = function (id) {
     window.sectorActual = id;
+    registrarMarcadores();
     var ms = (window.marcadores || {}).sector || {};
     Object.keys(ms).forEach(function (k) {
       ms[k].setStyle(k === id ? estiloElegido : estiloNormal);
@@ -407,6 +456,7 @@ cat("<script>window.infoSectores = ", info_json, ";",
     var info = (window.infoSectores || []).find(function (s) { return s.Sector === id; });
     actualizarPestanas(info || {});
     mostrarInfo();
+    actualizarFiltrosCTD();
     // Marcar el sector en la lista
     document.querySelectorAll('#lista-sectores input[type=radio]').forEach(function (r) {
       r.checked = (r.value === id);
@@ -452,6 +502,40 @@ cat("<script>window.infoSectores = ", info_json, ";",
   }
   document.addEventListener("shown.bs.tab", mostrarInfo);
 
+  // Filtros de "Por sector" según la pestaña: con "Columna de agua (CTD)" abierta,
+  // el promedio queda bloqueado (el CTD ya es un promedio diario) y el periodo pasa
+  // a las fechas de los lances del sector. Al volver a "Sensor fijo" se restauran.
+  window.modoCTD = false;
+  function actualizarFiltrosCTD() {
+    var pest = document.querySelector('a.nav-link[data-value="Columna de agua (CTD)"]');
+    var info = (window.infoSectores || []).find(function (s) { return s.Sector === window.sectorActual; });
+    var activo = !!(pest && pest.classList.contains("active") && info && info.ctd);
+    var d = document.getElementById("desde2");
+    var h = document.getElementById("hasta2");
+    var sel = document.querySelector("#f_escala2 select");
+    if (!d || !h) return;
+    var iso = function (txt) { return txt.split("-").reverse().join("-"); };   // dd-mm-aaaa -> aaaa-mm-dd
+    if (activo) {
+      // Guardar el periodo de sensores la primera vez que se entra a CTD
+      if (!window.modoCTD) window.periodoSensor = { min: d.min, max: h.max, desde: d.value, hasta: h.value };
+      var ini = iso(info.ctd_primer), fin = iso(info.ctd_ultimo);
+      [d, h].forEach(function (c) { c.min = ini; c.max = fin; });
+      if (!window.modoCTD || info.Sector !== window.sectorCTD) { d.value = ini; h.value = fin; }
+      window.sectorCTD = info.Sector;
+    } else if (window.modoCTD && window.periodoSensor) {
+      var p = window.periodoSensor;
+      [d, h].forEach(function (c) { c.min = p.min; c.max = p.max; });
+      d.value = p.desde; h.value = p.hasta;
+    }
+    var cambio = activo !== window.modoCTD;
+    window.modoCTD = activo;
+    if (sel && sel.selectize) { if (activo) sel.selectize.disable(); else sel.selectize.enable(); }
+    var control = sel && sel.closest(".form-group");
+    if (control) control.style.opacity = activo ? "0.5" : "";
+    if (cambio || activo) window.aplicarPeriodo("2");
+  }
+  document.addEventListener("shown.bs.tab", actualizarFiltrosCTD);
+
   // Pestaña "Columna de agua (CTD)": visible solo en sectores con CTD.
   // Aviso en "Sensor fijo" para sectores que aún no tienen datos de sensores.
   function actualizarPestanas(info) {
@@ -461,6 +545,15 @@ cat("<script>window.infoSectores = ", info_json, ";",
       (ctd.closest("li") || ctd).style.display = info.ctd ? "" : "none";
       if (!info.ctd && ctd.classList.contains("active") && serie && window.bootstrap) {
         bootstrap.Tab.getOrCreateInstance(serie).show();
+      }
+      // Si el sector no tiene datos de sensores pero sí CTD, abrir "Columna de agua (CTD)".
+      // Solo al cambiar de sector: esta función también corre al cambiar de pestaña,
+      // y si no, no se podría volver a "Sensor fijo".
+      if (info.Sector !== window.sectorPestanas) {
+        window.sectorPestanas = info.Sector;
+        if (info.ctd && !info.con_datos && window.bootstrap) {
+          bootstrap.Tab.getOrCreateInstance(ctd).show();
+        }
       }
     }
     if (serie) {
@@ -498,6 +591,7 @@ cat("<script>window.infoSectores = ", info_json, ";",
   // Marca en el mapa los sectores con la casilla activada y actualiza la
   // lista "Último registro" (sectores marcados, o todos si no hay ninguno)
   window.resaltarVariable = function () {
+    registrarMarcadores();
     var ms = (window.marcadores || {}).variable || {};
     var marcados = casillas().filter(function (c) { return c.checked; })
                              .map(function (c) { return c.value; });
@@ -513,6 +607,60 @@ cat("<script>window.infoSectores = ", info_json, ";",
       ms[k].setStyle(marcados.indexOf(k) >= 0 ? estiloElegido : estiloNormal);
     });
   };
+
+  // Encuadre de los mapas con todos los sectores. Se repite cuando el mapa ya tiene
+  // su tamaño real (al cargar, la barra lateral aún se está acomodando) y cuando el
+  // tamaño cambia; si no cambia, se respeta el zoom que haya hecho el usuario.
+  // Busca los mapas directamente en la página (no depende de window.marcadores,
+  // que en algunos navegadores queda vacío si el mapa termina de cargar más tarde)
+  function encuadrarMapas() {
+    if (!window.L || !window.HTMLWidgets) return;
+    document.querySelectorAll(".leaflet.html-widget").forEach(function (div) {
+      var widget = HTMLWidgets.find("#" + div.id);
+      var map = widget && widget.getMap && widget.getMap();
+      if (!map) return;
+      var puntos = [];
+      map.eachLayer(function (capa) { if (capa instanceof L.CircleMarker) puntos.push(capa.getLatLng()); });
+      var ids = puntos;                                       // (para la clave de abajo)
+      if (!puntos.length) return;
+      var el = map.getContainer();
+      // Vigilar el tamaño del propio mapa: puede achicarse sin que cambie la ventana
+      if (!map._observador && window.ResizeObserver) {
+        map._observador = new ResizeObserver(function () { setTimeout(encuadrarMapas, 100); });
+        map._observador.observe(el);
+      }
+      if (!el.offsetWidth || !el.offsetHeight) return;        // página oculta
+      // Margen inferior: alto de los créditos del mapa (en la barra angosta ocupan
+      // varias líneas y tapaban el sector del sur) + 15 px. Los créditos pueden
+      // crecer después de cargar, así que también se vigila su alto.
+      var creditos = el.querySelector(".leaflet-control-attribution");
+      if (creditos && !creditos._observado && window.ResizeObserver) {
+        creditos._observado = true;
+        new ResizeObserver(function () { setTimeout(encuadrarMapas, 100); }).observe(creditos);
+      }
+      var abajo = (creditos ? creditos.offsetHeight : 0) + 15;
+      var clave = el.offsetWidth + "x" + el.offsetHeight + "x" + ids.length + "x" + abajo;
+      if (map._claveEncuadre === clave) return;
+      map._claveEncuadre = clave;
+      map.invalidateSize();
+      map.fitBounds(L.latLngBounds(puntos),
+                    { paddingTopLeft: [45, 30], paddingBottomRight: [20, abajo] });
+    });
+  }
+  window.addEventListener("load", function () {
+    // Revisar los mapas varias veces mientras terminan de cargar: registrar los
+    // puntos, marcar el sector elegido y encuadrar
+    [300, 1000, 2500, 5000].forEach(function (ms) {
+      setTimeout(function () {
+        registrarMarcadores();
+        if (window.sectorActual) window.resaltarSector(window.sectorActual);
+        window.resaltarVariable();
+        encuadrarMapas();
+      }, ms);
+    });
+  });
+  window.addEventListener("resize", function () { setTimeout(encuadrarMapas, 200); });
+  document.addEventListener("shown.bs.tab", function () { setTimeout(encuadrarMapas, 200); });
 
   // Clic en el mapa: activa o desactiva la casilla de ese sector (si tiene datos)
   window.alternarSector = function (id) {
@@ -711,6 +859,7 @@ subplot(panel("oxigeno", "mg/L", "Oxígeno"),
 eje_x_ctd <- c(ejes, list(title = "", tickformat = "%b %-d<br>%Y", hoverformat = "%d-%m-%Y",
                           range = rango_x_ctd,
                           autorange = FALSE))
+alto_ctd <- (1 - 2 * 0.13) / 3          # alto de cada panel (fracción del gráfico)
 
 subplot(panel_ctd("temp"),
         panel_ctd("sal"),
@@ -721,12 +870,19 @@ subplot(panel_ctd("temp"),
          annotations = list(list(
            text = paste0("Perfiles CTD en Capera, promedio diario cada 0,5 m · ",
                          "△ días con muestreo"),
-           x = 0, y = 1.05, xref = "paper", yref = "paper", xanchor = "left",
+           # A 22 px sobre el gráfico (distancia fija): con una proporción de la
+           # altura, en pantallas grandes el texto quedaba fuera del margen y se cortaba
+           x = 0, y = 1, yshift = 22, xref = "paper", yref = "paper", xanchor = "left",
            yanchor = "bottom", showarrow = FALSE,
            font = list(size = 12, color = "#4d6673"))),
          xaxis  = eje_x_ctd,
          xaxis2 = c(eje_x_ctd, list(matches = "x")),
-         xaxis3 = c(eje_x_ctd, list(matches = "x"))) |>
+         xaxis3 = c(eje_x_ctd, list(matches = "x")),
+         # Los 3 paneles con la misma altura y 0,13 de espacio entre ellos (con los
+         # márgenes del subplot, el panel del medio quedaba más bajo)
+         yaxis  = list(domain = c(1 - alto_ctd, 1)),
+         yaxis2 = list(domain = c(alto_ctd + 0.13, 2 * alto_ctd + 0.13)),
+         yaxis3 = list(domain = c(0, alto_ctd))) |>
   alinear_escalas() |>
   liviano()
 ```
@@ -742,8 +898,6 @@ filter_select("f_escala", "Promedio", sd_var, ~ escala, multiple = FALSE)
 control_periodo("")
 filter_checkbox("f_sector", "Sector", sd_var, ~ Sector)
 ```
-
-También puede marcar o desmarcar sectores haciendo clic en el mapa.
 
 **Último registro**
 

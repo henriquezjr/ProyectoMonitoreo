@@ -47,21 +47,55 @@ x_ctd <- format(c(medianoche[1] - 43200, medianoche, medianoche[length(medianoch
                 "%Y-%m-%d %H:%M", tz = "UTC")
 rango_x_ctd <- x_ctd[c(1, length(x_ctd))]
 
+# Paletas cmocean (v3.0.3): thermal, haline y oxy, 17 colores equiespaciados de cada una.
+# Van escritas aquí para no depender del paquete cmocean.
+# En oxígeno, oxy se amarra a umbrales (ver escala_oxy): rojo bajo 2,8 mg/L
+# (hipoxia), gris entre ambos y amarillo sobre 9,3 mg/L (saturación).
+cmo_thermal <- c("#042333", "#082e54", "#19337c", "#39339e", "#563b9c", "#6d4694",
+                 "#83508f", "#995889", "#b15f82", "#c96775", "#df7064", "#f07f50",
+                 "#f99341", "#fcac3c", "#f9c641", "#f2e14d", "#e8fa5b")
+cmo_haline  <- c("#2a186c", "#2e1d93", "#2034a2", "#0f4a98", "#0f5b90", "#1c6a8c",
+                 "#297789", "#338588", "#3c9387", "#44a284", "#50b07e", "#61bf74",
+                 "#7acb67", "#9ed65c", "#c4dd65", "#e3e67e", "#fdef9a")
+cmo_oxy     <- c("#400505", "#5b070c", "#76050f", "#8d1508", "#5c5b5b", "#6b6a6a",
+                 "#7a7a79", "#8a8a89", "#9b9a9a", "#acacab", "#bebebd", "#d1d1d0",
+                 "#e6e5e4", "#f1fa5d", "#e9e032", "#e3c623", "#ddaf19")
+
 # Colores y niveles de cada variable. Rangos elegidos para que la escala de color
-# tenga marcas parejas (10-18, 26-34 y 4-10 se dividen en pasos de 2)
+# tenga marcas parejas (10-18, 26-34 y 2-10 se dividen en pasos de 2).
+# Oxígeno parte en 2 mg/L para que se vea el umbral de hipoxia, con niveles cada
+# 0,1 mg/L para que 2,8 y 9,3 sean bordes exactos entre colores.
+# Estilo de las isolíneas: blancas sobre thermal y haline; oscuras sobre los grises de oxy
+isolineas_blancas <- list(linea = "rgba(255,255,255,0.85)", texto = "#ffffff", tamano = 12)
+isolineas_oscuras <- list(linea = "rgba(20,20,20,0.7)",     texto = "#1a1a1a", tamano = 10)
+
 config_ctd <- list(
   temp    = list(titulo = "Temperatura", unidad = "°C",   niveles = seq(10, 18, 0.25),
-                 colores = c("darkblue", "blue", "cyan", "yellow", "orange", "red")),
+                 colores = cmo_thermal, isolineas = isolineas_blancas),
   sal     = list(titulo = "Salinidad",   unidad = "PSU",  niveles = seq(26, 34, 0.25),
-                 colores = c("blue", "greenyellow", "yellow", "orange", "red")),
-  oxigeno = list(titulo = "Oxígeno",     unidad = "mg/L", niveles = seq(4, 10, 0.25),
-                 colores = c("blue", "deepskyblue", "lightblue", "springgreen", "green"))
+                 colores = cmo_haline, isolineas = isolineas_blancas),
+  oxigeno = list(titulo = "Oxígeno",     unidad = "mg/L", niveles = seq(2, 10, 0.1),
+                 colores = cmo_oxy, umbrales = c(hipoxia = 2.8, saturacion = 9.3),
+                 isolineas = isolineas_oscuras)
 )
 
 # Convierte un vector de colores de R en una escala de colores de plotly
 escala_plotly <- function(colores, n = 50) {
   hex <- colorRampPalette(colores)(n)
   Map(function(p, h) list(p, h), seq(0, 1, length.out = n), hex)
+}
+
+# Escala oxy amarrada a umbrales: los 4 rojos de cmo_oxy van del mínimo a la
+# hipoxia, los 9 grises entre los umbrales y los 4 amarillos de la saturación al máximo
+escala_oxy <- function(niveles, umbrales) {
+  r <- range(niveles)
+  p <- (umbrales - r[1]) / diff(r)                 # posición de cada umbral (0 a 1)
+  tramo <- function(colores, desde, hasta, n) {
+    Map(function(x, h) list(x, h), seq(desde, hasta, length.out = n), colorRampPalette(colores)(n))
+  }
+  c(tramo(cmo_oxy[1:4],  0,    p[1], 10),
+    tramo(cmo_oxy[5:13], p[1], p[2], 40),
+    tramo(cmo_oxy[14:17], p[2], 1,   10))
 }
 
 # Marcas de la escala de color: incluyen siempre el mínimo y el máximo, con un paso
@@ -82,7 +116,8 @@ panel_ctd <- function(var) {
   z  <- cbind(z[, 1], z, z[, ncol(z)])    # medio día extra a cada lado
   plot_ly(x = x_ctd, y = profs_ctd, z = z, type = "contour",
           name = paste0(cf$titulo, " (", cf$unidad, ")"),   # se usa como etiqueta del panel
-          colorscale = escala_plotly(cf$colores),
+          colorscale = if (is.null(cf$umbrales)) escala_plotly(cf$colores)
+                       else escala_oxy(cf$niveles, cf$umbrales),
           zmin = min(cf$niveles), zmax = max(cf$niveles),
           contours = list(start = min(cf$niveles), end = max(cf$niveles),
                           size = diff(cf$niveles)[1], showlines = FALSE),
@@ -92,6 +127,13 @@ panel_ctd <- function(var) {
                                          fixed = TRUE)),
           hovertemplate = paste0("%{x|%d-%m-%Y}<br>%{y} m<br>%{z:.2f} ",
                                  cf$unidad, "<extra></extra>")) |>
+    # Isolíneas con números cada 1 unidad (1 °C, 1 PSU, 1 mg/L), encima de los colores
+    add_trace(x = x_ctd, y = profs_ctd, z = z, type = "contour", inherit = FALSE,
+              name = "Isolíneas", showscale = FALSE, hoverinfo = "skip", showlegend = FALSE,
+              contours = list(coloring = "none", showlabels = TRUE,
+                              start = min(cf$niveles), end = max(cf$niveles), size = 1,
+                              labelfont = list(size = cf$isolineas$tamano, color = cf$isolineas$texto)),
+              line = list(color = cf$isolineas$linea, width = 1)) |>
     # Triángulos ▲ dentro del gráfico, apoyados en el borde inferior: días con lance.
     # Blancos con contorno oscuro para que se vean sobre cualquier color.
     add_markers(x = dias_ctd, y = rep(max(profs_ctd) - 0.035 * max(profs_ctd), length(dias_ctd)),
@@ -116,7 +158,8 @@ alinear_escalas <- function(p) {
   etiquetas <- list()
   for (i in seq_along(p$x$data)) {
     tr <- p$x$data[[i]]
-    if (!identical(tr$type, "contour")) next
+    # Solo los contornos de colores (las isolíneas no tienen escala de color)
+    if (!identical(tr$type, "contour") || isFALSE(tr$showscale)) next
     ya  <- if (is.null(tr$yaxis)) "y" else tr$yaxis
     eje <- sub("^y", "yaxis", ya)                  # "y2" -> "yaxis2"
     dom <- p$x$layout[[eje]]$domain
