@@ -66,8 +66,8 @@ cmo_oxy     <- c("#400505", "#5b070c", "#76050f", "#8d1508", "#5c5b5b", "#6b6a6a
 # Oxígeno parte en 2 mg/L para que se vea el umbral de hipoxia, con niveles cada
 # 0,1 mg/L para que 2,8 y 9,3 sean bordes exactos entre colores.
 # Estilo de las isolíneas: blancas sobre thermal y haline; oscuras sobre los grises de oxy
-isolineas_blancas <- list(linea = "rgba(255,255,255,0.85)", texto = "#ffffff", tamano = 12)
-isolineas_oscuras <- list(linea = "rgba(20,20,20,0.7)",     texto = "#1a1a1a", tamano = 10)
+isolineas_blancas <- list(linea = "rgba(255,255,255,0.85)", texto = "#ffffff", tamano = 11)
+isolineas_oscuras <- list(linea = "rgba(20,20,20,0.7)",     texto = "#1a1a1a", tamano = 11)
 
 config_ctd <- list(
   temp    = list(titulo = "Temperatura", unidad = "°C",   niveles = seq(10, 18, 0.25),
