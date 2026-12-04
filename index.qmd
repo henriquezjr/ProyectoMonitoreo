@@ -899,15 +899,15 @@ subplot(panel_ctd("temp"),
         panel_ctd("oxigeno"),
         nrows = 3, shareX = FALSE, titleY = TRUE, margin = c(0, 0, 0.06, 0.07)) |>
   layout(font = fuente, paper_bgcolor = "#fff", plot_bgcolor = "#fff",
-         separators = ",.", showlegend = FALSE, margin = list(t = 45),
+         separators = ",.", showlegend = FALSE, margin = list(t = 55),
          annotations = list(list(
-           text = paste0("Perfiles CTD en Capera, promedio diario cada 0,5 m · ",
+           text = paste0("Perfiles CTD sector Capera · promedio diario cada 0,5 m · ",
                          "△ días con muestreo"),
-           # A 22 px sobre el gráfico (distancia fija): con una proporción de la
-           # altura, en pantallas grandes el texto quedaba fuera del margen y se cortaba
-           x = 0, y = 1, yshift = 22, xref = "paper", yref = "paper", xanchor = "left",
+           # A 32 px sobre el gráfico (distancia fija, separada del título del primer
+           # panel): con una proporción de la altura, en pantallas grandes se cortaba
+           x = 0, y = 1, yshift = 32, xref = "paper", yref = "paper", xanchor = "left",
            yanchor = "bottom", showarrow = FALSE,
-           font = list(size = 12, color = "#4d6673"))),
+           font = list(size = 12, color = azul))),
          xaxis  = eje_x_ctd,
          xaxis2 = c(eje_x_ctd, list(matches = "x")),
          xaxis3 = c(eje_x_ctd, list(matches = "x")),
