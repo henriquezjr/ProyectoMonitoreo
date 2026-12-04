@@ -21,8 +21,9 @@ datos <- read.csv2("datos/datos_sensores_mitilicultores.csv", dec = ".") |>
          sal     = sal.psu,
          oxigeno = od.mgl) |>
   select(Sector, fecha, temp, sal, oxigeno) |>
-  # Quitar los registros del inicio sin temperatura ni oxígeno (instalación del equipo)
-  filter(!(is.na(temp) & is.na(oxigeno))) |>
+  # Quitar solo los registros sin ninguna variable (p. ej., instalación del equipo);
+  # si falla un sensor, se conservan las variables del otro
+  filter(!(is.na(temp) & is.na(sal) & is.na(oxigeno))) |>
   arrange(fecha)
 
 # Sectores con datos (para marcar en el mapa los que aún no tienen)

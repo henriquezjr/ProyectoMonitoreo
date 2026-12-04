@@ -7,6 +7,8 @@ format:
     include-in-header:
       text: |
         <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&display=swap">
+        <!-- Contador de visitas (GoatCounter, sin cookies): https://proyecto-monitoreo.goatcounter.com -->
+        <script data-goatcounter="https://proyecto-monitoreo.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
 ---
 
 ```{r}
@@ -305,6 +307,8 @@ filter_select("f_sector2", "Sector", sd_sector, ~ Sector, multiple = FALSE)
   .control-periodo .fila-periodo span { font-size: 0.85rem; }
   /* Créditos del mapa más chicos (en la barra angosta ocupaban 4 líneas) */
   .sidebar .leaflet-control-attribution { font-size: 9px; line-height: 1.25; }
+  /* Contador de visitas al final de la barra lateral: pequeño y gris */
+  .contador-visitas { margin-top: 0.5rem; font-size: 0.8rem; color: #6c7f89; }
 </style>
 <div class="form-group">
   <label class="control-label">Sector</label>
@@ -318,6 +322,10 @@ filter_select("f_sector2", "Sector", sd_sector, ~ Sector, multiple = FALSE)
 
 ```{r}
 crear_mapa("sector")
+```
+
+```{=html}
+<div class="contador-visitas"></div>
 ```
 
 ```{r}
@@ -673,6 +681,20 @@ cat("<script>window.infoSectores = ", info_json, ";",
   window.addEventListener("resize", function () { setTimeout(encuadrarMapas, 200); });
   document.addEventListener("shown.bs.tab", function () { setTimeout(encuadrarMapas, 200); });
 
+  // Contador de visitas (total del sitio, desde GoatCounter). Si no responde,
+  // no se muestra nada. GoatCounter actualiza el número cada pocas horas.
+  document.addEventListener("DOMContentLoaded", function () {
+  fetch("https://proyecto-monitoreo.goatcounter.com/counter/TOTAL.json")
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (d) {
+      if (!d || !d.count) return;
+      var n = String(d.count).replace(/,/g, ".");          // 1,234 -> 1.234
+      var texto = n + (n === "1" ? " visita" : " visitas");
+      document.querySelectorAll(".contador-visitas").forEach(function (el) { el.textContent = texto; });
+    })
+    .catch(function () {});
+  });
+
   // Clic en el mapa: activa o desactiva la casilla de ese sector (si tiene datos)
   window.alternarSector = function (id) {
     var c = casillas().find(function (c) { return c.value === id; });
@@ -919,6 +941,10 @@ filter_checkbox("f_sector", "Sector", sd_var, ~ Sector)
 
 ```{r}
 crear_mapa("variable")
+```
+
+```{=html}
+<div class="contador-visitas"></div>
 ```
 
 ## Row {.tabset}
