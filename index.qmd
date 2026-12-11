@@ -374,7 +374,9 @@ cat("<script>window.infoSectores = ", info_json, ";",
                    aTexto(Date.parse(h.value + "T00:00Z") + medioDia)];
       pagina.querySelectorAll(".js-plotly-plot").forEach(function (gd) {
         if (!gd.data || !gd.data.some(function (t) { return t.type === "contour"; })) return;
-        Plotly.relayout(gd, { "xaxis.range": rango });
+        // rango y marcas del eje en un solo paso (un solo redibujo)
+        var span = Date.parse(rango[1].replace(" ", "T") + "Z") - Date.parse(rango[0].replace(" ", "T") + "Z");
+        Plotly.relayout(gd, Object.assign({ "xaxis.range": rango }, window.marcasCTD(span)));
       });
       return;
     }
@@ -387,6 +389,31 @@ cat("<script>window.infoSectores = ", info_json, ";",
     });
   };
   window.escalaActual = { "": "Hora", "2": "Hora" };
+
+  // Marcas del eje de fechas del CTD según los días visibles (span, en ms): paso
+  // "redondo" en días (1, 2, 3, 5, 7, 10 o 14) o, en periodos largos, en meses
+  window.pasoCTD = function (span) {
+    var DIA = 86400000, maxMarcas = window.innerWidth < 768 ? 3 : 8;   // menos en el teléfono
+    function redondear(x, opciones) {
+      for (var i = 0; i < opciones.length; i++) if (x <= opciones[i]) return opciones[i];
+      return null;
+    }
+    var dias = redondear(span / DIA / maxMarcas, [1, 2, 3, 5, 7, 10, 14]);
+    if (dias) return dias * DIA;
+    return "M" + (redondear(span / (30.44 * DIA) / maxMarcas, [1, 2, 3, 6]) || 12);
+  };
+  window.marcasCTD = function (span) {
+    var paso = window.pasoCTD(span), cambios = {};
+    var formato = typeof paso === "number" ? "%b %-d<br>%Y"      // "Nov 3 / 2026"
+                                           : "%b<br>%Y";         // "Dic / 2026" (<br>: año en todas)
+    // los tres paneles con las mismas marcas; los meses parten el día 1
+    ["xaxis", "xaxis2", "xaxis3"].forEach(function (e) {
+      cambios[e + ".dtick"] = paso;
+      cambios[e + ".tick0"] = "2026-01-01";
+      cambios[e + ".tickformat"] = formato;
+    });
+    return cambios;
+  };
 
   // Periodo elegido a mano (Desde, Hasta o "Todo el periodo"): se respeta al cambiar
   // el promedio. Las fechas que se eligen en la pestaña CTD no cuentan para los sensores.
@@ -783,8 +810,8 @@ cat("<script>window.infoSectores = ", info_json, ";",
     // de cada escala (≈ 1 marca cada 18 px), en cualquier pantalla. Siempre se
     // muestran el mínimo y el máximo. Se recalcula al cambiar el tamaño.
     function ajustarEscalas(gd) {
-      var fl = gd._fullLayout;
-      if (!fl || !gd.data) return;
+      var fl = gd._fullLayout, cambio = false;
+      if (!fl || !gd.data) return false;
       gd._marcasOrig = gd._marcasOrig || {};
       var altoGrafico = fl.height - fl.margin.t - fl.margin.b;
       gd.data.forEach(function (t, i) {
@@ -818,19 +845,18 @@ cat("<script>window.infoSectores = ", info_json, ";",
         }
         var actual = t.colorbar.tickvals;
         if (actual.length === sel.length && actual.every(function (v, k) { return v === sel[k]; })) return;
-        Plotly.restyle(gd, {
-          "colorbar.tickvals": [sel],
-          "colorbar.ticktext": [sel.map(function (v) { return String(v).replace(".", ","); })]
-        }, [i]);
+        t.colorbar.tickvals = sel;
+        t.colorbar.ticktext = sel.map(function (v) { return String(v).replace(".", ","); });
+        cambio = true;
       });
+      return cambio;
     }
     // Triángulos de los lances: base exactamente sobre el borde inferior. En plotly
     // la base de "triangle-up" queda a tamaño/4 px bajo el punto, así que el punto
     // se sube esa distancia (convertida a metros según el alto real del panel).
     function ajustarLances(gd) {
-      var fl = gd._fullLayout;
-      if (!fl || !gd.data) return;
-      var idx = [], ys = [];
+      var fl = gd._fullLayout, cambio = false;
+      if (!fl || !gd.data) return false;
       gd.data.forEach(function (t, i) {
         if (t.name !== "lances" || !t.y || !t.y.length) return;
         var ax = fl[(t.yaxis || "y").replace("y", "yaxis")];
@@ -839,19 +865,19 @@ cat("<script>window.infoSectores = ", info_json, ";",
         var pxM  = ax._length / Math.abs(ax.range[0] - ax.range[1]);
         var y    = prof - (t.marker.size / 4) / pxM;
         if (Math.abs(t.y[0] - y) > 1e-6) {
-          idx.push(i);
-          ys.push(t.y.map(function () { return y; }));
+          t.y = t.y.map(function () { return y; });
+          cambio = true;
         }
       });
-      if (idx.length) Plotly.restyle(gd, { y: ys }, idx);
+      return cambio;
     }
     // Agujas de viento centradas en su día: plotly no dibuja la aguja centrada en su
     // punto (la punta queda en el punto). Se mide una vez cuánto se desplaza cada
     // aguja en pantalla y se corre el punto en sentido contrario (convertido a fecha
     // y metros según el zoom actual, así se mantiene al hacer zoom).
     function centrarViento(gd) {
-      var fl = gd._fullLayout;
-      if (!fl || !gd.data) return;
+      var fl = gd._fullLayout, cambio = false;
+      if (!fl || !gd.data) return false;
       var R = gd.getBoundingClientRect();
       gd.data.forEach(function (t, i) {
         if (t.name !== "viento" || !t.x || !t.x.length) return;
@@ -887,8 +913,14 @@ cat("<script>window.infoSectores = ", info_json, ";",
           if (Math.abs(ax.d2l(x) - ax.d2l(t.x[k])) > 1000 || Math.abs(y - t.y[k]) > 1e-4) cambia = true;
           nx.push(x); ny.push(y);
         });
-        if (cambia) Plotly.restyle(gd, { x: [nx], y: [ny] }, [i]);
+        if (cambia) { t.x = nx; t.y = ny; cambio = true; }
       });
+      return cambio;
+    }
+    // Todos los ajustes posteriores al dibujo juntos, con un solo redibujo
+    function ajustesCTD(gd) {
+      var a = ajustarEscalas(gd), b = ajustarLances(gd), c = centrarViento(gd);
+      if (a || b || c) Plotly.redraw(gd);
     }
     var buscarEscalas = setInterval(function () {
       document.querySelectorAll(".js-plotly-plot").forEach(function (gd) {
@@ -902,10 +934,8 @@ cat("<script>window.infoSectores = ", info_json, ";",
         if (contenedor) contenedor.style.minHeight = "620px";
         if (cuerpo) cuerpo.style.overflowY = "auto";
         if (window.Plotly && Plotly.Plots) Plotly.Plots.resize(gd);
-        ajustarEscalas(gd);
-        ajustarLances(gd);
-        centrarViento(gd);
-        gd.on("plotly_afterplot", function () { ajustarEscalas(gd); ajustarLances(gd); centrarViento(gd); });
+        ajustesCTD(gd);
+        gd.on("plotly_afterplot", function () { ajustesCTD(gd); });
       });
     }, 500);
     setTimeout(function () { clearInterval(buscarEscalas); }, 15000);
@@ -931,29 +961,8 @@ cat("<script>window.infoSectores = ", info_json, ";",
             span = MIN_DIAS * DIA;
             cambios["xaxis.range"] = [ax.l2r(r[0]), ax.l2r(r[1])];
           }
-          var maxMarcas = window.innerWidth < 768 ? 3 : 8;        // menos marcas en el teléfono
-          // Paso "redondo" en días (1, 2, 3, 5, 7, 10 o 14); si no alcanza, pasa a meses
-          function redondear(x, opciones) {
-            for (var i = 0; i < opciones.length; i++) if (x <= opciones[i]) return opciones[i];
-            return null;
-          }
-          var dias = redondear(span / DIA / maxMarcas, [1, 2, 3, 5, 7, 10, 14]);
-          var paso, formato;
-          if (dias) {
-            paso = dias * DIA;
-            formato = "%b %-d<br>%Y";                              // "Nov 3 / 2026"
-          } else {
-            var meses = redondear(span / (30.44 * DIA) / maxMarcas, [1, 2, 3, 6]) || 12;
-            paso = "M" + meses;
-            formato = "%b<br>%Y";                                   // "Dic / 2026" (<br>: año en todas las marcas)
-          }
-          if (gd.layout.xaxis.dtick !== paso) {
-            // los tres paneles con las mismas marcas; los meses parten el día 1
-            ["xaxis", "xaxis2", "xaxis3"].forEach(function (e) {
-              cambios[e + ".dtick"] = paso;
-              cambios[e + ".tick0"] = "2026-01-01";
-              cambios[e + ".tickformat"] = formato;
-            });
+          if (gd.layout.xaxis.dtick !== window.pasoCTD(span)) {
+            Object.assign(cambios, window.marcasCTD(span));
           }
           if (Object.keys(cambios).length) {
             ajustando = true;
