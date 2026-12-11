@@ -26,25 +26,34 @@ vars <- c("temp", "sal", "oxigeno")
 # gráficos queda fijo en este periodo, igual en todas las escalas de promedio.
 inicio_datos <- floor_date(min(datos$fecha), "day")
 fin_datos    <- ceiling_date(max(datos$fecha), "day")
-rango_x_sensores <- format(c(inicio_datos, fin_datos), "%Y-%m-%d %H:%M", tz = "UTC")
+
+# Vista al abrir: últimos 3 meses (promedio Hora o Día) o últimos 3 años (promedio
+# Mes). Si hay menos datos, se muestra todo lo que existe.
+ventana_dias <- 90
+desde_dia <- max(inicio_datos, fin_datos - ventana_dias * 86400)
+desde_mes <- max(inicio_datos, fin_datos %m-% years(3))
+rango_x_sensores <- format(c(desde_dia, fin_datos), "%Y-%m-%d %H:%M", tz = "UTC")
 
 # Control "Periodo": casillas Desde / Hasta y botón para volver al periodo completo
 control_periodo <- function(sufijo) {
   minimo <- format(inicio_datos, "%Y-%m-%d")
   maximo <- format(fin_datos - 1, "%Y-%m-%d")
+  def_dia <- format(desde_dia, "%Y-%m-%d")          # inicio por defecto (Hora o Día)
+  def_mes <- format(desde_mes, "%Y-%m-%d")          # inicio por defecto (Mes)
   htmltools::HTML(sprintf(
     '<div class="form-group control-periodo">
        <label class="control-label">Periodo</label>
        <div class="fila-periodo">
-         <input type="date" id="desde%1$s" min="%2$s" max="%3$s" value="%2$s"
-                onchange="aplicarPeriodo(\'%1$s\')">
+         <input type="date" id="desde%1$s" min="%2$s" max="%3$s" value="%4$s"
+                data-def-dia="%4$s" data-def-mes="%5$s"
+                onchange="marcarManual(\'%1$s\'); aplicarPeriodo(\'%1$s\')">
          <span>a</span>
          <input type="date" id="hasta%1$s" min="%2$s" max="%3$s" value="%3$s"
-                onchange="aplicarPeriodo(\'%1$s\')">
+                onchange="marcarManual(\'%1$s\'); aplicarPeriodo(\'%1$s\')">
        </div>
        <button type="button" class="btn btn-sm btn-outline-secondary"
-               onclick="periodoCompleto(\'%1$s\')">Todo el periodo</button>
-     </div>', sufijo, minimo, maximo))
+               onclick="marcarManual(\'%1$s\'); periodoCompleto(\'%1$s\')">Todo el periodo</button>
+     </div>', sufijo, minimo, maximo, def_dia, def_mes))
 }
 
 # Escalas de promedio disponibles en el selector "Promedio"
@@ -309,6 +318,8 @@ filter_select("f_sector2", "Sector", sd_sector, ~ Sector, multiple = FALSE)
   .sidebar .leaflet-control-attribution { font-size: 9px; line-height: 1.25; }
   /* Contador de visitas al final de la barra lateral: pequeño y gris */
   .contador-visitas { margin-top: 0.5rem; font-size: 0.8rem; color: #6c7f89; }
+  /* Crédito de la fuente del viento (pestaña CTD), mismo estilo que el contador */
+  .credito-viento { margin-top: 0.5rem; font-size: 0.7rem; color: #6c7f89; line-height: 1.3; }
 </style>
 <div class="form-group">
   <label class="control-label">Sector</label>
@@ -325,13 +336,17 @@ crear_mapa("sector")
 ```
 
 ```{=html}
+<div id="credito-viento" class="credito-viento" style="display: none;">
+  Viento: Centro Meteorológico Marítimo de Puerto Montt (Armada de Chile)
+</div>
 <div class="contador-visitas"></div>
 ```
 
 ```{r}
 #| output: asis
 cat("<script>window.infoSectores = ", info_json, ";",
-    "window.sectorInicial = '", sort(unique(datos$Sector))[1], "';</script>",
+    "window.sectorInicial = '", sort(unique(datos$Sector))[1], "';",
+    "window.hayViento = ", tolower(hay_viento), ";</script>",
     sep = "")                      # sep = "": sin espacios alrededor del nombre
 ```
 
@@ -372,6 +387,14 @@ cat("<script>window.infoSectores = ", info_json, ";",
     });
   };
   window.escalaActual = { "": "Hora", "2": "Hora" };
+
+  // Periodo elegido a mano (Desde, Hasta o "Todo el periodo"): se respeta al cambiar
+  // el promedio. Las fechas que se eligen en la pestaña CTD no cuentan para los sensores.
+  window.periodoManual = { "": false, "2": false };
+  window.marcarManual = function (sufijo) {
+    if (sufijo === "2" && window.modoCTD) return;
+    window.periodoManual[sufijo] = true;
+  };
   // Formato de la fecha al pasar el mouse, según la escala de promedio elegida
   var formatoHover = {
     "Hora":   "%d-%m-%Y %H:%M",
@@ -385,7 +408,18 @@ cat("<script>window.infoSectores = ", info_json, ";",
     var antes = window.escalaActual[sufijo];
     window.escalaActual[sufijo] = escala;
     // Al entrar o salir de "Mes", reajustar el inicio del eje (día 1 del mes o fecha "Desde")
-    if ((antes === "Mes") !== (escala === "Mes")) window.aplicarPeriodo(sufijo);
+    // Al entrar o salir de "Mes": si el periodo no se eligió a mano, pasa a la ventana
+    // por defecto de la escala (3 años para Mes, 3 meses para Hora y Día)
+    if ((antes === "Mes") !== (escala === "Mes")) {
+      var d = document.getElementById("desde" + sufijo);
+      var h = document.getElementById("hasta" + sufijo);
+      var enCTD = sufijo === "2" && window.modoCTD;
+      if (d && h && !window.periodoManual[sufijo] && !enCTD) {
+        d.value = escala === "Mes" ? d.dataset.defMes : d.dataset.defDia;
+        h.value = h.max;
+      }
+      if (!enCTD) window.aplicarPeriodo(sufijo);
+    }
     pagina.querySelectorAll(".js-plotly-plot").forEach(function (gd) {
       if (!gd.data || !gd.layout || gd.data.some(function (t) { return t.type === "contour"; })) return;
       var cambios = {};
@@ -533,7 +567,12 @@ cat("<script>window.infoSectores = ", info_json, ";",
       if (!window.modoCTD) window.periodoSensor = { min: d.min, max: h.max, desde: d.value, hasta: h.value };
       var ini = iso(info.ctd_primer), fin = iso(info.ctd_ultimo);
       [d, h].forEach(function (c) { c.min = ini; c.max = fin; });
-      if (!window.modoCTD || info.Sector !== window.sectorCTD) { d.value = ini; h.value = fin; }
+      // Al abrir la pestaña (o cambiar de sector): últimos 90 días de lances
+      if (!window.modoCTD || info.Sector !== window.sectorCTD) {
+        var desde90 = new Date(Date.parse(fin + "T00:00Z") - 90 * 86400000).toISOString().slice(0, 10);
+        d.value = desde90 > ini ? desde90 : ini;
+        h.value = fin;
+      }
       window.sectorCTD = info.Sector;
     } else if (window.modoCTD && window.periodoSensor) {
       var p = window.periodoSensor;
@@ -548,13 +587,19 @@ cat("<script>window.infoSectores = ", info_json, ";",
     if (menu && !fijo) {
       fijo = document.createElement("div");
       fijo.id = "promedio-ctd";
-      fijo.textContent = "Diario, cada 0,5 m";
-      fijo.style.cssText = "display:none; align-items:center; color:#4d6673; height:" +
+      fijo.textContent = "Promedio diario, cada 0,5 m";
+      fijo.style.cssText = "display:none; align-items:center; color:#0e3b52; height:" +
                            (menu.offsetHeight || 38) + "px;";
       menu.parentNode.appendChild(fijo);
     }
     if (menu) menu.style.display = activo ? "none" : "";
     if (fijo) fijo.style.display = activo ? "flex" : "none";
+    // Título "Promedio": oculto en la pestaña CTD (el texto fijo ya lo dice)
+    var titulo = document.querySelector("#f_escala2 label");
+    if (titulo) titulo.style.display = activo ? "none" : "";
+    // Crédito de la fuente del viento: solo con la pestaña CTD abierta
+    var credito = document.getElementById("credito-viento");
+    if (credito) credito.style.display = (activo && window.hayViento) ? "" : "none";
     if (cambio || activo) window.aplicarPeriodo("2");
   }
   document.addEventListener("shown.bs.tab", actualizarFiltrosCTD);
@@ -727,7 +772,8 @@ cat("<script>window.infoSectores = ", info_json, ";",
           Plotly.relayout(gd, {
             "xaxis.nticks": 4, "xaxis2.nticks": 4, "xaxis3.nticks": 4,
             "xaxis.tickangle": 0, "xaxis2.tickangle": 0, "xaxis3.tickangle": 0,
-            "annotations[0].text": "CTD Capera · △ días con muestreo"
+            "annotations[0].text": "CTD Capera · △ ▲ días con muestreo" +
+              (window.hayViento ? " · ➤ viento" : "")
           });
         });
         if (intentos > 20) clearInterval(ajustarContorno);
@@ -778,6 +824,72 @@ cat("<script>window.infoSectores = ", info_json, ";",
         }, [i]);
       });
     }
+    // Triángulos de los lances: base exactamente sobre el borde inferior. En plotly
+    // la base de "triangle-up" queda a tamaño/4 px bajo el punto, así que el punto
+    // se sube esa distancia (convertida a metros según el alto real del panel).
+    function ajustarLances(gd) {
+      var fl = gd._fullLayout;
+      if (!fl || !gd.data) return;
+      var idx = [], ys = [];
+      gd.data.forEach(function (t, i) {
+        if (t.name !== "lances" || !t.y || !t.y.length) return;
+        var ax = fl[(t.yaxis || "y").replace("y", "yaxis")];
+        if (!ax || !ax._length) return;
+        var prof = Math.max(ax.range[0], ax.range[1]);
+        var pxM  = ax._length / Math.abs(ax.range[0] - ax.range[1]);
+        var y    = prof - (t.marker.size / 4) / pxM;
+        if (Math.abs(t.y[0] - y) > 1e-6) {
+          idx.push(i);
+          ys.push(t.y.map(function () { return y; }));
+        }
+      });
+      if (idx.length) Plotly.restyle(gd, { y: ys }, idx);
+    }
+    // Agujas de viento centradas en su día: plotly no dibuja la aguja centrada en su
+    // punto (la punta queda en el punto). Se mide una vez cuánto se desplaza cada
+    // aguja en pantalla y se corre el punto en sentido contrario (convertido a fecha
+    // y metros según el zoom actual, así se mantiene al hacer zoom).
+    function centrarViento(gd) {
+      var fl = gd._fullLayout;
+      if (!fl || !gd.data) return;
+      var R = gd.getBoundingClientRect();
+      gd.data.forEach(function (t, i) {
+        if (t.name !== "viento" || !t.x || !t.x.length) return;
+        var ax = fl[(t.xaxis || "x").replace("x", "xaxis")];
+        var ay = fl[(t.yaxis || "y").replace("y", "yaxis")];
+        if (!ax || !ay || !ax._length || !ay._length) return;
+        gd._viento = gd._viento || {};
+        var v = gd._viento[i] = gd._viento[i] || { x: t.x.slice(), y: t.y.slice(), off: [] };
+        var rx   = ax.range.map(function (r) { return ax.r2l(r); });
+        var pxMs = ax._length / (rx[1] - rx[0]);                       // píxeles por milisegundo
+        var pxM  = ay._length / Math.abs(ay.range[0] - ay.range[1]);   // píxeles por metro
+        // Medir el desplazamiento de las agujas que aún no se han medido y que están
+        // dibujadas (las que quedan fuera del zoom o con la pestaña oculta, después)
+        var capa = Array.prototype.find.call(gd.querySelectorAll(".scatterlayer .trace"),
+          function (tr) { return tr.__data__ && tr.__data__[0] && tr.__data__[0].trace.index === i; });
+        var pts = capa ? capa.querySelectorAll(".points path") : [];
+        if (pts.length === v.x.length) {
+          Array.prototype.forEach.call(pts, function (p, k) {
+            if (v.off[k]) return;
+            var b = p.getBoundingClientRect();
+            if (!b.width) return;
+            // centro de la aguja respecto de su punto en pantalla (no depende del zoom)
+            var px = R.left + ax._offset + ax.l2p(ax.d2l(t.x[k]));
+            var py = R.top  + ay._offset + ay.l2p(t.y[k]);
+            v.off[k] = [(b.left + b.right) / 2 - px, (b.top + b.bottom) / 2 - py];
+          });
+        }
+        var nx = [], ny = [], cambia = false;
+        v.x.forEach(function (x0, k) {
+          var o = v.off[k] || [0, 0];
+          var x = ax.l2r(ax.d2l(x0) - o[0] / pxMs);
+          var y = v.y[k] - o[1] / pxM;                  // profundidad crece hacia abajo
+          if (Math.abs(ax.d2l(x) - ax.d2l(t.x[k])) > 1000 || Math.abs(y - t.y[k]) > 1e-4) cambia = true;
+          nx.push(x); ny.push(y);
+        });
+        if (cambia) Plotly.restyle(gd, { x: [nx], y: [ny] }, [i]);
+      });
+    }
     var buscarEscalas = setInterval(function () {
       document.querySelectorAll(".js-plotly-plot").forEach(function (gd) {
         if (gd._escalasCTD || !gd.data || !gd.on || !gd._fullLayout) return;
@@ -791,7 +903,9 @@ cat("<script>window.infoSectores = ", info_json, ";",
         if (cuerpo) cuerpo.style.overflowY = "auto";
         if (window.Plotly && Plotly.Plots) Plotly.Plots.resize(gd);
         ajustarEscalas(gd);
-        gd.on("plotly_afterplot", function () { ajustarEscalas(gd); });
+        ajustarLances(gd);
+        centrarViento(gd);
+        gd.on("plotly_afterplot", function () { ajustarEscalas(gd); ajustarLances(gd); centrarViento(gd); });
       });
     }, 500);
     setTimeout(function () { clearInterval(buscarEscalas); }, 15000);
@@ -894,15 +1008,15 @@ eje_x_ctd <- c(ejes, list(title = "", tickformat = "%b %-d<br>%Y", hoverformat =
                           autorange = FALSE))
 alto_ctd <- (1 - 2 * 0.13) / 3          # alto de cada panel (fracción del gráfico)
 
-subplot(panel_ctd("temp"),
-        panel_ctd("sal"),
+subplot(panel_ctd("sal"),
+        panel_ctd("temp"),
         panel_ctd("oxigeno"),
         nrows = 3, shareX = FALSE, titleY = TRUE, margin = c(0, 0, 0.06, 0.07)) |>
   layout(font = fuente, paper_bgcolor = "#fff", plot_bgcolor = "#fff",
          separators = ",.", showlegend = FALSE, margin = list(t = 55),
          annotations = list(list(
-           text = paste0("Perfiles CTD sector Capera · promedio diario cada 0,5 m · ",
-                         "△ días con muestreo"),
+           text = paste0("Perfiles CTD sector Capera · △ ▲ días con muestreo",
+                         if (hay_viento) " · ➤ viento (tamaño según intensidad)" else ""),
            # A 32 px sobre el gráfico (distancia fija, separada del título del primer
            # panel): con una proporción de la altura, en pantallas grandes se cortaba
            x = 0, y = 1, yshift = 32, xref = "paper", yref = "paper", xanchor = "left",

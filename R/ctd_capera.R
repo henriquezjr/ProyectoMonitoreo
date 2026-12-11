@@ -18,6 +18,30 @@ profs_ctd      <- sort(unique(ctd$prof))
 # Huecos más largos que esto (en días) no se interpolan: quedan en blanco
 max_hueco <- 7
 
+# --- Viento diario (archivo generado por "analisis viento.R") -------------------
+# Se dibuja como agujas en el panel de Salinidad, solo en los días del periodo CTD.
+# Si el archivo no existe, el CTD se dibuja igual, sin agujas.
+archivo_viento <- "datos/viento_diario.csv"
+viento_ref_kmh <- 30          # empuje equivalente a 30 km/h o más: aguja de tamaño máximo
+y_viento       <- 0.8 * max(profs_ctd)   # profundidad (m) de la fila de agujas (80 % del fondo)
+viento_dia <- NULL
+if (file.exists(archivo_viento)) {
+  v <- read.csv(archivo_viento)
+  v$dia <- as.Date(v$dia)
+  v <- v[v$dia >= min(dias_ctd) & v$dia <= max(dias_ctd) & !is.na(v$tau), ]
+  if (nrow(v) > 0) {
+    viento_dia <- v
+  }
+}
+hay_viento <- !is.null(viento_dia)
+
+# Tamaño de la aguja (px): escala fija de 8 a 24 px según la raíz del esfuerzo, que
+# equivale a una velocidad. Desde viento_ref_kmh queda en el máximo.
+tamano_aguja <- function(tau) {
+  u_ref <- viento_ref_kmh / 3.6                       # km/h -> m/s
+  8 + 16 * pmin(sqrt(tau) / u_ref, 1)
+}
+
 # Días que están dentro de un hueco demasiado largo entre dos lances
 x_med  <- as.numeric(dias_ctd)
 x_todo <- as.numeric(todos_dias_ctd)
@@ -114,7 +138,7 @@ panel_ctd <- function(var) {
   cf <- config_ctd[[var]]
   z  <- t(interpolar_ctd(var))            # plotly: filas = profundidad, columnas = fecha
   z  <- cbind(z[, 1], z, z[, ncol(z)])    # medio día extra a cada lado
-  plot_ly(x = x_ctd, y = profs_ctd, z = z, type = "contour",
+  p <- plot_ly(x = x_ctd, y = profs_ctd, z = z, type = "contour",
           name = paste0(cf$titulo, " (", cf$unidad, ")"),   # se usa como etiqueta del panel
           colorscale = if (is.null(cf$umbrales)) escala_plotly(cf$colores)
                        else escala_oxy(cf$niveles, cf$umbrales),
@@ -134,15 +158,34 @@ panel_ctd <- function(var) {
                               start = min(cf$niveles), end = max(cf$niveles), size = 1,
                               labelfont = list(size = cf$isolineas$tamano, color = cf$isolineas$texto)),
               line = list(color = cf$isolineas$linea, width = 1)) |>
-    # Triángulos ▲ dentro del gráfico, apoyados en el borde inferior: días con lance.
-    # Blancos con contorno oscuro para que se vean sobre cualquier color.
-    add_markers(x = dias_ctd, y = rep(max(profs_ctd) - 0.035 * max(profs_ctd), length(dias_ctd)),
-                inherit = FALSE, showlegend = FALSE,
+    # Triángulos ▲ de los días con lance, con la base sobre el borde inferior (la
+    # posición exacta se ajusta en JavaScript según el alto en píxeles del gráfico).
+    # Azules en Salinidad (fondo claro) y blancos en Temperatura y Oxígeno.
+    add_markers(x = dias_ctd, y = rep(max(profs_ctd), length(dias_ctd)),
+                inherit = FALSE, showlegend = FALSE, name = "lances",
                 cliponaxis = FALSE,          # que el primer y último triángulo no se corten
                 text = paste("Lance:", format(dias_ctd, "%d-%m-%Y")),
                 hovertemplate = "%{text}<extra></extra>",
-                marker = list(symbol = "triangle-up", size = 9, color = "#ffffff",
-                              line = list(color = "#0e3b52", width = 1.2))) |>
+                marker = list(symbol = "triangle-up", size = 9,
+                              color = if (var == "sal") "#0e3b52" else "#ffffff",
+                              line = list(width = 0)))
+  # Viento en el panel de Salinidad: una aguja por día, que apunta hacia donde empujó
+  # el viento y cuyo tamaño crece con la intensidad
+  if (var == "sal" && hay_viento) {
+    p <- add_markers(p, x = viento_dia$dia, y = rep(y_viento, nrow(viento_dia)),
+                     inherit = FALSE, showlegend = FALSE, name = "viento",
+                     cliponaxis = FALSE,
+                     text = paste0(format(viento_dia$dia, "%d-%m-%Y"), " · ",
+                                   round(viento_dia$vel_media_kmh), " km/h"),
+                     hovertemplate = "%{text}<extra></extra>",
+                     # En plotly la aguja ("arrow") se dibuja con la punta en el punto;
+                     # JavaScript la corre medio tamaño para que quede centrada en el día
+                     marker = list(symbol = "arrow", angle = viento_dia$dir_hacia,
+                                   size = tamano_aguja(viento_dia$tau),
+                                   color = "#ffffff",
+                                   line = list(color = "#0e3b52", width = 1.4)))
+  }
+  p |>
     layout(yaxis = c(ejes, list(title = list(text = "Profundidad (m)",
                                              font = list(size = 12)),
                                 # 0 m en el borde superior y el fondo en el inferior
