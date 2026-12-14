@@ -8,7 +8,7 @@ library(lubridate)
 # --- Información de los sectores (una fila por centro) -----------------------
 sectores <- read.csv2("datos/sectores.csv", dec = ".") |>
   rename(Sector = sector) |>
-  mutate(fecha_instalacion = as.Date(fecha_instalacion),
+  mutate(fecha_instalacion = as.Date(parse_date_time(fecha_instalacion, c("Ymd", "dmY"))),
          # Profundidad con coma decimal para mostrar: "2,5 metros"
          prof_txt = paste0(sub(".", ",", as.character(profundidad), fixed = TRUE), " metros"))
 
