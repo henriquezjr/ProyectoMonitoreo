@@ -24,12 +24,16 @@ max_hueco <- 7
 archivo_viento <- "datos/viento_diario.csv"
 viento_ref_kmh <- 30          # empuje equivalente a 30 km/h o más: aguja de tamaño máximo
 y_viento       <- 0.8 * max(profs_ctd)   # profundidad (m) de la fila de agujas (80 % del fondo)
+umbral_constancia <- 0.3      # constancia menor: viento variable (círculo en vez de aguja)
 viento_dia <- NULL
 if (file.exists(archivo_viento)) {
   v <- read.csv(archivo_viento)
   v$dia <- as.Date(v$dia)
   v <- v[v$dia >= min(dias_ctd) & v$dia <= max(dias_ctd) & !is.na(v$tau), ]
   if (nrow(v) > 0) {
+    # Archivos antiguos sin constancia: todos los días como aguja
+    if (!"constancia" %in% names(v)) { v$constancia <- 1; v$tau_total <- v$tau }
+    v$variable <- !is.na(v$constancia) & v$constancia < umbral_constancia
     viento_dia <- v
   }
 }
@@ -164,26 +168,44 @@ panel_ctd <- function(var) {
     add_markers(x = dias_ctd, y = rep(max(profs_ctd), length(dias_ctd)),
                 inherit = FALSE, showlegend = FALSE, name = "lances",
                 cliponaxis = FALSE,          # que el primer y último triángulo no se corten
-                text = paste("Lance:", format(dias_ctd, "%d-%m-%Y")),
+                text = paste("Muestreo:", format(dias_ctd, "%d-%m-%Y")),
                 hovertemplate = "%{text}<extra></extra>",
                 marker = list(symbol = "triangle-up", size = 9,
                               color = if (var == "sal") "#0e3b52" else "#ffffff",
                               line = list(width = 0)))
-  # Viento en el panel de Salinidad: una aguja por día, que apunta hacia donde empujó
-  # el viento y cuyo tamaño crece con la intensidad
+  # Viento en el panel de Salinidad, un símbolo por día:
+  #  - aguja: apunta hacia donde empujó el viento en neto; su tamaño crece con el empuje
+  #  - círculo: viento variable (la dirección cambió tanto que el empuje se anuló); su
+  #    tamaño crece con el esfuerzo total del día, así un día ventoso se ve grande
   if (var == "sal" && hay_viento) {
-    p <- add_markers(p, x = viento_dia$dia, y = rep(y_viento, nrow(viento_dia)),
-                     inherit = FALSE, showlegend = FALSE, name = "viento",
-                     cliponaxis = FALSE,
-                     text = paste0(format(viento_dia$dia, "%d-%m-%Y"), " · ",
-                                   round(viento_dia$vel_media_kmh), " km/h"),
-                     hovertemplate = "%{text}<extra></extra>",
-                     # En plotly la aguja ("arrow") se dibuja con la punta en el punto;
-                     # JavaScript la corre medio tamaño para que quede centrada en el día
-                     marker = list(symbol = "arrow", angle = viento_dia$dir_hacia,
-                                   size = tamano_aguja(viento_dia$tau),
-                                   color = "#ffffff",
-                                   line = list(color = "#0e3b52", width = 1.4)))
+    fecha_txt <- format(viento_dia$dia, "%d-%m-%Y")
+    kmh_txt   <- paste0(round(viento_dia$vel_media_kmh), " km/h")
+    ag <- viento_dia[!viento_dia$variable, ]
+    ci <- viento_dia[viento_dia$variable, ]
+    if (nrow(ag) > 0) {
+      p <- add_markers(p, x = ag$dia, y = rep(y_viento, nrow(ag)),
+                       inherit = FALSE, showlegend = FALSE, name = "viento",
+                       cliponaxis = FALSE,
+                       text = paste0(fecha_txt[!viento_dia$variable], " · ", kmh_txt[!viento_dia$variable]),
+                       hovertemplate = "%{text}<extra></extra>",
+                       # En plotly la aguja ("arrow") se dibuja con la punta en el punto;
+                       # JavaScript la corre para que quede centrada en el día
+                       marker = list(symbol = "arrow", angle = ag$dir_hacia,
+                                     size = tamano_aguja(ag$tau),
+                                     color = "#ffffff",
+                                     line = list(color = "#0e3b52", width = 1.4)))
+    }
+    if (nrow(ci) > 0) {
+      p <- add_markers(p, x = ci$dia, y = rep(y_viento, nrow(ci)),
+                       inherit = FALSE, showlegend = FALSE, name = "viento_variable",
+                       cliponaxis = FALSE,
+                       text = paste0(fecha_txt[viento_dia$variable], " · ",
+                                     kmh_txt[viento_dia$variable], " · variable"),
+                       hovertemplate = "%{text}<extra></extra>",
+                       marker = list(symbol = "circle", size = tamano_aguja(ci$tau_total) * 0.7,
+                                     color = "#ffffff",
+                                     line = list(color = "#0e3b52", width = 1.4)))
+    }
   }
   p |>
     layout(yaxis = c(ejes, list(title = list(text = "Profundidad (m)",

@@ -799,8 +799,8 @@ cat("<script>window.infoSectores = ", info_json, ";",
           Plotly.relayout(gd, {
             "xaxis.nticks": 4, "xaxis2.nticks": 4, "xaxis3.nticks": 4,
             "xaxis.tickangle": 0, "xaxis2.tickangle": 0, "xaxis3.tickangle": 0,
-            "annotations[0].text": "CTD Capera · △ ▲ días con muestreo" +
-              (window.hayViento ? " · ➤ viento" : "")
+            "annotations[0].text": "CTD Capera · ▲ muestreo" +
+              (window.hayViento ? " · Viento: ➤ ○" : "")
           });
         });
         if (intentos > 20) clearInterval(ajustarContorno);
@@ -864,7 +864,7 @@ cat("<script>window.infoSectores = ", info_json, ";",
         var prof = Math.max(ax.range[0], ax.range[1]);
         var pxM  = ax._length / Math.abs(ax.range[0] - ax.range[1]);
         var y    = prof - (t.marker.size / 4) / pxM;
-        if (Math.abs(t.y[0] - y) > 1e-6) {
+        if (Math.abs(t.y[0] - y) * pxM > 0.5) {                       // más de medio píxel
           t.y = t.y.map(function () { return y; });
           cambio = true;
         }
@@ -910,7 +910,8 @@ cat("<script>window.infoSectores = ", info_json, ";",
           var o = v.off[k] || [0, 0];
           var x = ax.l2r(ax.d2l(x0) - o[0] / pxMs);
           var y = v.y[k] - o[1] / pxM;                  // profundidad crece hacia abajo
-          if (Math.abs(ax.d2l(x) - ax.d2l(t.x[k])) > 1000 || Math.abs(y - t.y[k]) > 1e-4) cambia = true;
+          // solo si se movería más de medio píxel (evita redibujos por diferencias mínimas)
+          if (Math.abs(ax.d2l(x) - ax.d2l(t.x[k])) * pxMs > 0.5 || Math.abs(y - t.y[k]) * pxM > 0.5) cambia = true;
           nx.push(x); ny.push(y);
         });
         if (cambia) { t.x = nx; t.y = ny; cambio = true; }
@@ -918,9 +919,16 @@ cat("<script>window.infoSectores = ", info_json, ";",
       return cambio;
     }
     // Todos los ajustes posteriores al dibujo juntos, con un solo redibujo
+    // Resguardo: como máximo 3 redibujos seguidos por estos ajustes (en 2 s). Así,
+    // si algún ajuste quedara oscilando entre dos valores, la página no se congela.
     function ajustesCTD(gd) {
-      var a = ajustarEscalas(gd), b = ajustarLances(gd), c = centrarViento(gd);
-      if (a || b || c) Plotly.redraw(gd);
+      var ahora = Date.now();
+      if (!gd._ajusteT || ahora - gd._ajusteT > 2000) { gd._ajusteT = ahora; gd._ajusteN = 0; }
+      if (gd._ajusteN >= 3) { console.warn("CTD: ajustes detenidos para evitar un ciclo"); return; }
+      var a = false, b = false, c = false;
+      try { a = ajustarEscalas(gd); b = ajustarLances(gd); c = centrarViento(gd); }
+      catch (e) { console.warn("CTD:", e); return; }
+      if (a || b || c) { gd._ajusteN++; Plotly.redraw(gd); }
     }
     var buscarEscalas = setInterval(function () {
       document.querySelectorAll(".js-plotly-plot").forEach(function (gd) {
@@ -1024,8 +1032,8 @@ subplot(panel_ctd("sal"),
   layout(font = fuente, paper_bgcolor = "#fff", plot_bgcolor = "#fff",
          separators = ",.", showlegend = FALSE, margin = list(t = 55),
          annotations = list(list(
-           text = paste0("Perfiles CTD sector Capera · △ ▲ días con muestreo",
-                         if (hay_viento) " · ➤ viento (tamaño según intensidad)" else ""),
+           text = paste0("Perfiles CTD sector Capera · ▲ muestreo",
+                         if (hay_viento) " · Viento: ➤ empuje neto · ○ variable" else ""),
            # A 32 px sobre el gráfico (distancia fija, separada del título del primer
            # panel): con una proporción de la altura, en pantallas grandes se cortaba
            x = 0, y = 1, yshift = 32, xref = "paper", yref = "paper", xanchor = "left",
