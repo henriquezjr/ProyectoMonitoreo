@@ -29,3 +29,10 @@ datos <- read.csv2("datos/datos_sensores_mitilicultores.csv", dec = ".") |>
 # Sectores con datos (para marcar en el mapa los que aún no tienen)
 sectores <- sectores |>
   mutate(con_datos = Sector %in% unique(datos$Sector))
+
+# Sectores con sensor de conductividad (columna "conductividad" = si / no).
+# Con "no", el panel de salinidad dice "Sin sensor de conductividad".
+# Si la columna no existe, se asume que todos tienen sensor.
+sectores$con_conductividad <- if ("conductividad" %in% names(sectores)) {
+  tolower(trimws(sectores$conductividad)) != "no"
+} else TRUE

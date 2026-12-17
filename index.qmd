@@ -143,17 +143,28 @@ fechas_x <- list(
 
 # Líneas de los ejes (eje con línea y marcas hacia afuera)
 # mirror = TRUE repite la línea arriba y a la derecha: el gráfico queda cerrado, como box()
-ejes <- list(showline = TRUE, mirror = TRUE, linecolor = azul, linewidth = 1,
-             ticks = "outside", tickcolor = azul, ticklen = 5,
+# Líneas y marcas en gris azulado (el azul oscuro del texto, en una línea de 1 px,
+# se veía negro y disparejo)
+color_ejes <- "#4d6673"
+ejes <- list(showline = TRUE, mirror = TRUE, linecolor = color_ejes, linewidth = 1,
+             ticks = "outside", tickcolor = color_ejes, ticklen = 5,
              gridcolor = cuadricula, zeroline = FALSE)
 
-# Límites redondeados del eje Y para cada variable (calculados con pretty() sobre
-# todos los datos, así el eje termina en un valor redondo y la escala es la misma
-# para todos los sectores)
+# Límites del eje Y para cada variable: el paso redondo más chico (1, 2, 3 o 5 por una
+# potencia de 10, sin 2,5 para evitar decimales) que cubra todos los datos con 6
+# intervalos como máximo. Los límites quedan en múltiplos del paso (p. ej. oxígeno
+# 0-15 cada 3). La escala es la misma para todos los sectores.
+max_intervalos_y <- 6
 eje_y <- function(var) {
-  p <- pretty(range(datos_largo[[var]], na.rm = TRUE), n = 4)
-  list(range = range(p), autorange = FALSE,
-       tickmode = "linear", tick0 = p[1], dtick = diff(p)[1])
+  r <- range(datos_largo[[var]], na.rm = TRUE)
+  pasos <- c(1, 2, 3, 5) * rep(10^(-2:4), each = 4)
+  for (paso in pasos) {
+    desde <- floor(r[1] / paso + 1e-9) * paso
+    hasta <- ceiling(r[2] / paso - 1e-9) * paso
+    if ((hasta - desde) / paso <= max_intervalos_y + 1e-9) break
+  }
+  list(range = c(desde, hasta), autorange = FALSE,
+       tickmode = "linear", tick0 = desde, dtick = paso)
 }
 
 # Paleta Okabe-Ito (apta para daltonismo): un color por sector
@@ -277,11 +288,11 @@ source("R/ctd_capera.R")
 # ctd_primer / ctd_ultimo: fechas del primer y último lance CTD (solo sectores con CTD)
 info_json <- sectores |>
   left_join(ultimos, by = "Sector") |>
-  transmute(Sector, prof_txt, con_datos,
+  transmute(Sector, prof_txt, con_datos, con_conductividad,
             ctd = Sector %in% sectores_ctd,
             instalacion = format(fecha_instalacion, "%d-%m-%Y"),
             ultimo = ifelse(is.na(ultimo), "sin datos aún",
-                            format(ultimo, "%d-%m-%Y %H:%M")),
+                            format(ultimo, "%d-%m-%Y")),             # solo la fecha
             ctd_primer = ifelse(ctd, format(min(dias_ctd), "%d-%m-%Y"), NA),
             ctd_ultimo = ifelse(ctd, format(max(dias_ctd), "%d-%m-%Y"), NA)) |>
   toJSON()
@@ -529,6 +540,7 @@ cat("<script>window.infoSectores = ", info_json, ";",
     });
     var info = (window.infoSectores || []).find(function (s) { return s.Sector === id; });
     actualizarPestanas(info || {});
+    avisoConductividad(info);
     mostrarInfo();
     actualizarFiltrosCTD();
     // Marcar el sector en la lista
@@ -672,6 +684,24 @@ cat("<script>window.infoSectores = ", info_json, ";",
     }
   }
 
+  // Panel de salinidad de "Sensor fijo": texto "Sin sensor de conductividad" en los
+  // sectores sin ese sensor (columna conductividad = no en sectores.csv), y sin
+  // las líneas de la grilla en ese panel
+  function avisoConductividad(info) {
+    var pagina = document.getElementById("por-sector");
+    if (!pagina || !window.Plotly) return;
+    var mostrar = !!(info && info.Sector && info.con_datos && info.con_conductividad === false);
+    pagina.querySelectorAll(".js-plotly-plot").forEach(function (gd) {
+      if (!gd.layout || !gd.layout.annotations || !gd.data) return;
+      if (gd.data.some(function (t) { return t.type === "contour"; })) return;
+      var a = gd.layout.annotations[0];
+      if (a && a.name === "sin-conductividad" && a.visible !== mostrar) {
+        Plotly.relayout(gd, { "annotations[0].visible": mostrar,
+                              "xaxis2.showgrid": !mostrar, "yaxis2.showgrid": !mostrar });
+      }
+    });
+  }
+
   window.seleccionarSector = function (id) {
     var sel = document.querySelector("#f_sector2 select");
     if (sel && sel.selectize && sel.selectize.options[id]) sel.selectize.setValue(id);
@@ -695,8 +725,9 @@ cat("<script>window.infoSectores = ", info_json, ";",
       var sect = (window.infoSectores || []).slice().sort(function (a, b) {
         return a.Sector.localeCompare(b.Sector); });
       if (marcados.length) sect = sect.filter(function (s) { return marcados.indexOf(s.Sector) >= 0; });
+      // sector a la izquierda y fecha alineada a la derecha
       lista.innerHTML = sect.map(function (s) {
-        return "<li>" + s.Sector + ": " + s.ultimo + "</li>"; }).join("");
+        return '<li><span>' + s.Sector + '</span><span>' + s.ultimo + '</span></li>'; }).join("");
     }
     Object.keys(ms).forEach(function (k) {
       ms[k].setStyle(marcados.indexOf(k) >= 0 ? estiloElegido : estiloNormal);
@@ -1003,15 +1034,22 @@ eje_x <- c(ejes, list(title = "", tickformatstops = fechas_x, hoverformat = "%d-
                       showspikes = TRUE, spikemode = "across", spikesnap = "cursor",
                       spikethickness = 1, spikedash = "dot", spikecolor = "#4d6673"))
 
-subplot(panel("oxigeno", "mg/L", "Oxígeno"),
-        panel("temp",    "°C",   "Temperatura"),
+subplot(panel("temp",    "°C",   "Temperatura"),
         panel("sal",     "PSU",  "Salinidad"),
+        panel("oxigeno", "mg/L", "Oxígeno"),
         nrows = 3, shareX = FALSE, titleY = TRUE, margin = c(0, 0, 0.04, 0.07)) |>
   layout(font = fuente, paper_bgcolor = "#fff", plot_bgcolor = "#fff",
          separators = ",.", showlegend = FALSE, hovermode = "x",
          xaxis  = eje_x,
          xaxis2 = c(eje_x, list(matches = "x")),
-         xaxis3 = c(eje_x, list(matches = "x"))) |>
+         xaxis3 = c(eje_x, list(matches = "x")),
+         # Texto en el panel de salinidad para sectores sin sensor de conductividad
+         # (oculto al inicio; JavaScript lo muestra según el sector elegido)
+         annotations = list(list(
+           name = "sin-conductividad", text = "<i>Sin sensor de conductividad</i>",
+           x = 0.5, y = 0.5, xref = "x2 domain", yref = "y2 domain",   # panel de salinidad (2.º)
+           showarrow = FALSE, visible = FALSE,
+           font = list(size = 14, color = "#6c7f89")))) |>
   # Sin resaltado al hacer clic (si no, las líneas quedan atenuadas al tocarlas)
   highlight(on = NULL, off = NULL) |>
   liviano()
@@ -1067,7 +1105,14 @@ filter_checkbox("f_sector", "Sector", sd_var, ~ Sector)
 
 ```{=html}
 <!-- Se llena con JavaScript: sectores marcados (o todos si no hay ninguno marcado) -->
-<ul id="ultimos-variable" style="margin-top: 0; padding-left: 1.2rem;"></ul>
+<style>
+  /* Último registro: sector a la izquierda, fecha a la derecha, números de ancho fijo
+     para que las fechas queden una bajo otra */
+  #ultimos-variable { list-style: none; margin: 0 0 1rem 0; padding: 0; max-width: 13rem; }
+  #ultimos-variable li { display: flex; justify-content: space-between; gap: 0.75rem;
+                         font-variant-numeric: tabular-nums; margin: 0.15rem 0; }
+</style>
+<ul id="ultimos-variable"></ul>
 ```
 
 ```{r}
